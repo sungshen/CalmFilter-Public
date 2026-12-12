@@ -1,0 +1,433 @@
+\subsection{Architecture Overview}
+\label{sec:architecture-overview}
+
+The repository contains the integrated components M1--M7 and the CLI client M9. The original M8 PrivacyStorage source is separate from the application build. Fig.~\ref{fig:imported-architecture-1} identifies their roles and main classes. Arrows show runtime calls and data flow. The interface table also records supporting links omitted from the overview diagram. Table~\ref{tab:imported-architecture-1} describes the component interfaces.
+
+\begin{itemize}
+
+\item \textbf{Host process.} In integrated use, the user starts \path{ControlCenter.exe} (M1). It hosts M2, M3, and M5 in integrated mode and embeds the FOV view (M4). These components communicate through method calls and .NET events. M2, M3, and M5 also have standalone entry points.
+
+\item \textbf{One helper process: }The FOV classifier (M6) is written in Python and runs in a separate process that M5 starts during video analysis. The two processes exchange frames and a JSON reply through standard input and output.
+
+\item \textbf{CLI and optional chat.} The CLI sends local commands through a named pipe. Optional chat sends text and settings to OpenAI over HTTPS. The app applies proposals after user approval.
+
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{\begin{tikzpicture}[
+ box/.style={draw,fill=black!4,align=center,text width=33mm,minimum height=10mm,font=\small},
+ wide/.style={box,text width=52mm},
+ link/.style={-{Stealth[length=1.8mm]}},
+ tag/.style={font=\scriptsize,fill=white,inner sep=1pt}
+]
+\node[wide] (host) at (0,0) {\textbf{M1 Control Center}\\MainForm and CorrectionAutoFit};
+\node[box] (cli) at (-5,1.5) {\textbf{M9 Local CLI}\\ControlCenterCli};
+\node[wide] (assistant) at (5,1.5) {\textbf{Optional OpenAI API}\\Text requests and JSON proposals};
+\draw[link] (cli.east) -- node[tag,above,sloped] {named pipe} (host.north west);
+\draw[{Stealth[length=1.8mm]}-{Stealth[length=1.8mm]}] (host.north east) -- node[tag,above,sloped] {HTTPS} (assistant.west);
+\node[box] (screen) at (-6,-1.7) {\textbf{M2 Display overlay}\\ScreenColorAnalyzer};
+\node[box] (mouse) at (-2,-1.7) {\textbf{M3 Mouse correction}\\MouseSmootherEngine};
+\node[box] (fov) at (2,-1.7) {\textbf{M4 FOV correction}\\FovEngine and FovView};
+\node[box] (rec) at (6,-1.7) {\textbf{M5 Window recorder}\\VideoAnalyzer};
+\node[wide] (reports) at (-3.8,-3.5) {\textbf{Local reports}\\Risk samples and optional HFOV};
+\node[wide] (py) at (5.4,-3.5) {\textbf{M6 Python FOV process}\\Rotation fit and optional GP};
+\foreach \dest in {screen,mouse,fov,rec}
+ \draw[link] (host.south) -- (0,-.8) -| (\dest.north);
+\node[tag] at (4.4,-.8) {target HWND and controls};
+\draw[link] (rec.south) -- (6,-2.6) -| node[tag,pos=.35] {analysis JSON} (reports.north);
+\draw[link] ([xshift=3mm]rec.south) -- node[tag,left,pos=.73]{frames} ([xshift=9mm]py.north);
+\draw[link] ([xshift=15mm]py.north) -- node[tag,right,pos=.7]{HFOV JSON} ([xshift=9mm]rec.south);
+\draw[link] (reports.west) -- (-8,-3.5) |- node[tag,pos=.77] {reports for Auto-fit} (host.west);
+\end{tikzpicture}}
+\caption{Implemented modules and data flow. The FOV helper runs in a separate process.}
+\label{fig:imported-architecture-1}
+\end{figure*}
+
+\begingroup
+\small
+\renewcommand{\arraystretch}{1.14}
+\begin{table*}[!t]
+\centering
+\caption{Module Relationships and Runtime Interfaces}\label{tab:imported-architecture-1}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.08\linewidth}>{\raggedright\arraybackslash}p{0.17\linewidth}>{\raggedright\arraybackslash}p{0.68\linewidth}@{}}
+\toprule
+\textbf{Edge} & \textbf{From \ensuremath{\rightarrow} To} & \textbf{Functions or data passed} \\
+\midrule
+E1 & M1 \ensuremath{\rightarrow} M2 & Hosts Calm\allowbreak{}Filter.\allowbreak{}Main\allowbreak{}Form; calls Use\allowbreak{}Shared\allowbreak{}Window(), Configure\allowbreak{}Shared\allowbreak{}Window(), Set\allowbreak{}Integrated\allowbreak{}Options(), Set\allowbreak{}Filter\allowbreak{}Enabled() \\
+E2 & M1 \ensuremath{\rightarrow} M3 & Hosts Mouse\allowbreak{}Smoother\allowbreak{}Windows.\allowbreak{}Main\allowbreak{}Form; calls Set\allowbreak{}Maximum\allowbreak{}Speed(), SetSensitivity(), SetSmoothing(), Set\allowbreak{}Correction\allowbreak{}Active() \\
+E3 & M1 \ensuremath{\rightarrow} M4 & Places FovView in the Corrections tab; calls SetTarget(), SetEnabled(); reads and writes Zoom \\
+E4 & M1 \ensuremath{\rightarrow} M5 & Hosts Window\allowbreak{}Recorder.\allowbreak{}Main\allowbreak{}Form; start, pause and stop recording; analyze an existing video \\
+E5 & M5 \ensuremath{\rightarrow} M1 & Video\allowbreak{}Analysis\allowbreak{}File.\allowbreak{}Load() returns VideoAnalysis reports, which Correction\allowbreak{}Auto\allowbreak{}Fit.\allowbreak{}Calculate() turns into settings \\
+E6 & Mouse \ensuremath{\rightarrow} M3 & WM\_INPUT relative movement (dx, dy) through Raw\allowbreak{}Mouse\allowbreak{}Input\allowbreak{}Listener \\
+E7 & M3 \ensuremath{\rightarrow} M4 & RawMouseMoved event \ensuremath{\rightarrow} Fov\allowbreak{}View.\allowbreak{}Record\allowbreak{}Relative\allowbreak{}Mouse\allowbreak{}Move() (vignette speed) \\
+E8 & M3 \ensuremath{\rightarrow} M5 & RawMouseMoved event \ensuremath{\rightarrow} recorder.\allowbreak{}Record\allowbreak{}Relative\allowbreak{}Mouse\allowbreak{}Move() (mouse-speed log) \\
+E9 & M5 \ensuremath{\leftrightarrow} M6 & Fov\allowbreak{}Classifier\allowbreak{}Plugin starts plugin.py --frames; sends grayscale frames on stdin; receives degrees, label and confidence as JSON \\
+E10 & M2 \ensuremath{\rightarrow} Target & PrintWindow capture about every 300 ms; OverlayForm drawn above the window \\
+E11 & M3 \ensuremath{\rightarrow} Target & Tagged SendInput applies per-event compensation or budgeted replay \\
+E12 & M4 \ensuremath{\rightarrow} Target & Windows Graphics Capture + Direct3D 11 warp overlay; VignetteOverlay \\
+E13 & Target \ensuremath{\rightarrow} M5 & ScreenRecorderLib captures the window to an H.264 MP4 \\
+E14 & M5 \ensuremath{\rightarrow} Disk & MP4, .\allowbreak{}inputs.\allowbreak{}json, .\allowbreak{}mouse-speed.\allowbreak{}json, analysis reports and cache entries \\
+E15 & M1 \ensuremath{\leftrightarrow} Disk & settings/\allowbreak{}current.\allowbreak{}json save and load; HEX string import and export \\
+E16 & M7 \ensuremath{\rightarrow} M1--M5 & Source files linked into each project with \textless{}Compile Include\textgreater{} \\
+E17 & M9 $\leftrightarrow$ M1 & Current-user named pipe sends explicit CLI commands and returns results \\
+E18 & M1 $\leftrightarrow$ OpenAI & Optional HTTPS exchanges text context and a structured proposal \\
+\bottomrule
+\end{tabular}
+\end{table*}
+\endgroup
+
+\subsection{Directory Organization}
+\label{sec:directory-organization}
+
+The repository root contains src (all source code), doc (documentation and specifications) and test-videos (sample recordings). Each C\# module is one .csproj project in its own folder under src. Shared has no project file; its files are compiled into the projects that list them. The table below lists the source folders and representative files.
+
+\begingroup
+\small
+\renewcommand{\arraystretch}{1.14}
+\begin{table*}[!t]
+\centering
+\caption{Directory Organization and Source Files}\label{tab:imported-architecture-2}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.18\linewidth}>{\raggedright\arraybackslash}p{0.39\linewidth}>{\raggedright\arraybackslash}p{0.14\linewidth}>{\raggedright\arraybackslash}p{0.20\linewidth}@{}}
+\toprule
+\textbf{Directory} & \textbf{File names} & \textbf{Module in use} & \textbf{Etc.} \\
+\midrule
+/src & Run-Control\allowbreak{}Center.\allowbreak{}cmd & M1 & Builds ControlCenter (Release, x64) with the .NET 8 SDK and starts it \\
+/\allowbreak{}src/\allowbreak{}Control\allowbreak{}Center & Program.cs, MainForm.\allowbreak{}cs, Main\allowbreak{}Form.\allowbreak{}Accordion.\allowbreak{}cs, Main\allowbreak{}Form.\allowbreak{}Corrections.\allowbreak{}cs, Main\allowbreak{}Form.\allowbreak{}Developer.\allowbreak{}cs, Main\allowbreak{}Form.\allowbreak{}Drawer.\allowbreak{}cs, Main\allowbreak{}Form.\allowbreak{}Layout.\allowbreak{}cs, Main\allowbreak{}Form.\allowbreak{}Quick\allowbreak{}Filters.\allowbreak{}cs, Main\allowbreak{}Form.\allowbreak{}Settings.\allowbreak{}cs, Main\allowbreak{}Form.\allowbreak{}Stabilization\allowbreak{}Comparison.\allowbreak{}cs, Correction\allowbreak{}Auto\allowbreak{}Fit.\allowbreak{}cs, Correction\allowbreak{}Settings.\allowbreak{}cs, Developer\allowbreak{}Graph\allowbreak{}Form.\allowbreak{}cs, Developer\allowbreak{}Telemetry.\allowbreak{}cs, GlassPanel.\allowbreak{}cs, Mouse\allowbreak{}Chord\allowbreak{}Hold.\allowbreak{}cs, Quick\allowbreak{}Filter\allowbreak{}Target\allowbreak{}Picker.\allowbreak{}cs, Quick\allowbreak{}Filter\allowbreak{}Wheel.\allowbreak{}cs, Control\allowbreak{}Center.\allowbreak{}csproj & M1 ControlCenter & Entry point; ProjectReference to M2--M5; net8.\allowbreak{}0-windows10.\allowbreak{}0.\allowbreak{}19041.\allowbreak{}0 \\
+/\allowbreak{}src/\allowbreak{}CalmFilter & Program.cs, MainForm.\allowbreak{}cs, Screen\allowbreak{}Color\allowbreak{}Analyzer.\allowbreak{}cs, Scene\allowbreak{}Color\allowbreak{}Info.\allowbreak{}cs, OverlayForm.\allowbreak{}cs, Color\allowbreak{}Filter\allowbreak{}Modes.\allowbreak{}cs, CalmSettings.\allowbreak{}cs, Mouse\allowbreak{}Speed\allowbreak{}Monitor.\allowbreak{}cs, NativeMethods.\allowbreak{}cs, CalmFilter.\allowbreak{}csproj & M2 CalmFilter & Runs standalone or hosted; no NuGet packages \\
+/\allowbreak{}src/\allowbreak{}Mouse\allowbreak{}Smoother\allowbreak{}Windows & Program.cs, MainForm.\allowbreak{}cs, Mouse\allowbreak{}Smoother\allowbreak{}Engine.\allowbreak{}cs, NativeMethods.\allowbreak{}cs, Mouse\allowbreak{}Smoother\allowbreak{}Windows.\allowbreak{}csproj & M3 Mouse\allowbreak{}Smoother\allowbreak{}Windows & Runs standalone or hosted; no NuGet packages \\
+/\allowbreak{}src/\allowbreak{}Fov\allowbreak{}Correction & Program.cs, FovView.cs, FovEngine.\allowbreak{}cs, FovSettings.\allowbreak{}cs, FovCalculator.\allowbreak{}cs, FovWarp.cs, GpuWarp.cs, Gpu\allowbreak{}Motion\allowbreak{}Sample.\allowbreak{}cs, Capture\allowbreak{}Interop.\allowbreak{}cs, WarpOverlay.\allowbreak{}cs, Vignette\allowbreak{}Overlay.\allowbreak{}cs, MotionSensor.\allowbreak{}cs, Frame\allowbreak{}Stabilizer.\allowbreak{}cs, Recording\allowbreak{}Stabilizer.\allowbreak{}cs, NativeMethods.\allowbreak{}cs, Fov\allowbreak{}Correction.\allowbreak{}csproj & M4 FovCorrection & NuGet: Vortice.\allowbreak{}Direct3D11 3.8.3, Vortice.\allowbreak{}Direct\allowbreak{}Composition 3.8.3, Open\allowbreak{}Cv\allowbreak{}Sharp4.\allowbreak{}Windows 4.13 \\
+/\allowbreak{}src/\allowbreak{}Window\allowbreak{}Recorder & Program.cs, MainForm.\allowbreak{}cs, Input\allowbreak{}Event\allowbreak{}Monitor.\allowbreak{}cs, Recording\allowbreak{}Sidecars.\allowbreak{}cs, VideoAnalyzer.\allowbreak{}cs, VideoAnalysis.\allowbreak{}cs, Video\allowbreak{}Analysis\allowbreak{}Cache.\allowbreak{}cs, Video\allowbreak{}Analysis\allowbreak{}File.\allowbreak{}cs, AnalysisForm.\allowbreak{}cs, Fov\allowbreak{}Classifier\allowbreak{}Plugin.\allowbreak{}cs, FovPrediction.\allowbreak{}cs, NativeMethods.\allowbreak{}cs, app.\allowbreak{}manifest, Window\allowbreak{}Recorder.\allowbreak{}csproj & M5 WindowRecorder & NuGet: Open\allowbreak{}Cv\allowbreak{}Sharp4.\allowbreak{}Windows 4.13, ScreenRecorderLib 7.0.1 \\
+/\allowbreak{}src/\allowbreak{}fov-classifier/\allowbreak{}fov & \_\allowbreak{}\_\allowbreak{}init\_\allowbreak{}\_\allowbreak{}.\allowbreak{}py, plugin.py, cli.py, video.py, tracking.\allowbreak{}py, rotation.\allowbreak{}py, candidates.\allowbreak{}py, classify.\allowbreak{}py, gp.py, gp\_\allowbreak{}workflow.\allowbreak{}py, settings.\allowbreak{}json & M6 fov-classifier & Python \ensuremath{\geq} 3.10; numpy \ensuremath{\geq} 1.24, opencv-python-headless \ensuremath{\geq} 4.8 \\
+/\allowbreak{}src/\allowbreak{}fov-classifier & pyproject.\allowbreak{}toml, Install-Fov\allowbreak{}Classifier.\allowbreak{}ps1, README.md, tests/\allowbreak{}test\_\allowbreak{}fov.\allowbreak{}py, tests/\allowbreak{}test\_\allowbreak{}gp.\allowbreak{}py, tests/\allowbreak{}test\_\allowbreak{}streaming.\allowbreak{}py & M6 fov-classifier & Installer creates a private Python environment; unit tests \\
+/src/PrivacyStorage & LocalDataStore.cs, PrivacyManager.cs, PrivacyModels.cs, MouseSpeedLogger.cs & M8 (separate) & Independent privacy and storage source \\
+/src/Shared & WindowCatalog.\allowbreak{}cs, WindowChoice.\allowbreak{}cs, Window\allowbreak{}Choice\allowbreak{}List.\allowbreak{}cs, Brightness\allowbreak{}Metrics.\allowbreak{}cs, Raw\allowbreak{}Mouse\allowbreak{}Input\allowbreak{}Listener.\allowbreak{}cs & M7 Shared & No .csproj; linked by \textless{}Compile Include\textgreater{} \\
+\path{src/ControlCenterCli} & Program.cs, ControlCenterCli.csproj; command reference and protocol linked from Shared & M9 ControlCenterCli & Console client for the local named pipe \\
+/doc & README.\allowbreak{}ko.\allowbreak{}md, USER\_\allowbreak{}GUIDE.\allowbreak{}md, ARCHITECTURE.\allowbreak{}md, AUTO\_\allowbreak{}FIT\_\allowbreak{}OPTIONS.\allowbreak{}md, FOV\_\allowbreak{}HANDOFF.\allowbreak{}md, FOV\_\allowbreak{}EXPERIMENT\_\allowbreak{}REPORT.\allowbreak{}md, guides/*.md & --- & User guide, architecture notes and this specification \\
+/\allowbreak{}test-videos & Sample .mp4 with .\allowbreak{}inputs.\allowbreak{}json and .\allowbreak{}mouse-speed.\allowbreak{}json & M5 & Opened from the Data tab \\
+/\allowbreak{}.\allowbreak{}github/\allowbreak{}workflows & devlog.yml & --- & Appends each push to DEVLOG.md on the devlog branch \\
+\bottomrule
+\end{tabular}
+\end{table*}
+\endgroup
+
+\subsection{Module Implementations}
+\label{sec:module-implementations}
+
+\Needspace{4\baselineskip}
+
+\subsubsection{Module 1: ControlCenter (M1)}
+
+\begin{itemize}
+
+\item \textbf{Purpose: }Gives the user one window from which every correction, recording and analysis is controlled, and connects the other modules to the same target game window.
+
+\item \textbf{Functionality: }The user picks a target window from a list (refreshed with WindowCatalog) and the HWND is passed to M2 to M5. The window has Corrections, Recording, Auto-fit, Data and AI Chat tabs. Enable All turns every correction on or off at once. When the Control Center is minimized, holding the left and right mouse buttons together for three seconds over a window opens a circular quick-filter menu. A developer graph samples correction state every 250 ms and keeps up to 30 minutes in memory.
+
+\item \textbf{Auto-fit: }Correction\allowbreak{}Auto\allowbreak{}Fit.\allowbreak{}Calculate() reads one or more analysis reports, counts each unique report once, and derives settings from percentiles: the brightness threshold (clamped to 40--200), filter strength (15--85\%), color mode, mouse sensitivity (65--150\%), maximum mouse speed (at least 900 counts/s) and center magnification (0\% up to 80\ensuremath{{}^\circ} horizontal FOV, rising to at most 65\% at 120\ensuremath{{}^\circ}, only when the FOV confidence is reliable).
+
+\item \textbf{Location: }/\allowbreak{}src/\allowbreak{}Control\allowbreak{}Center. Settings are saved to \%LOCALAPPDATA\%\textbackslash{}Motion\allowbreak{}Sickness\allowbreak{}Detector\textbackslash{}settings\textbackslash{}current.\allowbreak{}json.
+
+\item \textbf{Where it is taken from: }Written by the team. The UI uses WinForms from .NET 8; window and input functions come from Win32 through P/Invoke.
+
+\item \textbf{How and why it is used: }The feature modules were first built as separate programs. Hosting their UserControls in one process lets the integrated UI call their methods directly and share one Raw Input registration, while each module can still be developed and tested on its own.
+
+\end{itemize}
+
+\begingroup
+\small
+\renewcommand{\arraystretch}{1.14}
+\begin{table*}[!t]
+\centering
+\caption{Main Classes of ControlCenter}\label{tab:imported-architecture-3}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.36\linewidth}>{\raggedright\arraybackslash}p{0.60\linewidth}@{}}
+\toprule
+\textbf{Class} & \textbf{Role} \\
+\midrule
+MainForm (partial, 9 files) & Builds the UI, hosts M2--M5, forwards the target HWND and raw mouse events, saves and loads settings \\
+Correction\allowbreak{}Settings & Record of all correction values; JSON and HEX serialization \\
+CorrectionAutoFit & Computes recommended settings from analysis reports \\
+QuickFilterWheel, Quick\allowbreak{}Filter\allowbreak{}Service & Circular quick-filter menu and its actions \\
+MouseChordHold, Quick\allowbreak{}Filter\allowbreak{}Target\allowbreak{}Picker & Detects the two-button hold and the window under the pointer \\
+Developer\allowbreak{}Telemetry, Developer\allowbreak{}Graph\allowbreak{}Form & In-memory state samples and their graph \\
+GlassPanel & Styled panel used by the layout \\
+\bottomrule
+\end{tabular}
+\end{table*}
+\endgroup
+
+\Needspace{4\baselineskip}
+
+\subsubsection{Module 2: CalmFilter (M2)}
+
+\begin{itemize}
+
+\item \textbf{Purpose: }Implements the display filters (FR-10 fixed reference point and FR-13 dark scene correction): it reduces the strain of dark or strongly colored scenes without changing the game.
+
+\item \textbf{Functionality: }About every 300 ms the module captures the target window with PrintWindow, scales it to 96 px wide and samples the center area. Screen\allowbreak{}Color\allowbreak{}Analyzer computes Rec. 601 luma (Y = 0.299R + 0.587G + 0.114B), a trimmed-mean brightness, shadow and highlight ratios and the dominant color. The statistics are smoothed (previous + 0.18 \ensuremath{\times} difference). In automatic mode the dark-scene opacity is 0.03 + a \ensuremath{\times} (0.07 + 0.11d), where a is the user's strength and d = clamp((T \ensuremath{-} Y) / max(20, T), 0, 1). OverlayForm follows the window about every 50 ms, fades tint and opacity with time constants of 1.4 s and 1.0 s, and lets clicks pass through.
+
+\item \textbf{Location: }/\allowbreak{}src/\allowbreak{}CalmFilter. Standalone settings: \%LOCALAPPDATA\%\textbackslash{}Calm\allowbreak{}Filter\textbackslash{}settings.\allowbreak{}json.
+
+\item \textbf{Where it is taken from: }Written by the team. Uses Win32 PrintWindow and layered windows; BrightnessMetrics comes from M7 so that the live filter and the video analysis measure brightness the same way.
+
+\item \textbf{Display path.} A transparent overlay changes the displayed image outside the game process. Anti-cheat compatibility requires separate verification.
+
+\end{itemize}
+
+\begingroup
+\small
+\renewcommand{\arraystretch}{1.14}
+\begin{table*}[!t]
+\centering
+\caption{Main Classes of CalmFilter}\label{tab:imported-architecture-4}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.36\linewidth}>{\raggedright\arraybackslash}p{0.60\linewidth}@{}}
+\toprule
+\textbf{Class} & \textbf{Role} \\
+\midrule
+MainForm & UserControl; capture loop, filter selection and settings \\
+Screen\allowbreak{}Color\allowbreak{}Analyzer & Samples a captured frame and returns SceneColorInfo \\
+SceneColorInfo & Brightness, shadow and highlight ratios, dominant color \\
+OverlayForm & Click-through tinted window drawn above the target \\
+ColorFilterModes & Available tint modes (automatic balance and others) \\
+CalmSettings, Mouse\allowbreak{}Speed\allowbreak{}Monitor, NativeMethods & Saved settings, mouse-speed sampling, Win32 declarations \\
+\bottomrule
+\end{tabular}
+\end{table*}
+\endgroup
+
+\Needspace{4\baselineskip}
+
+\subsubsection{Module 3: MouseSmootherWindows (M3)}
+
+\begin{itemize}
+
+\item \textbf{Purpose: }Implements FR-05 to FR-08: limits how fast the camera can turn and applies the user's sensitivity and smoothing, only while the target window is in the foreground.
+
+\item \textbf{Functionality.} At zero smoothing with no queued motion, compensation is generated on the physical input path. With nonzero smoothing, the engine compensates the physical delta and replays scaled movement from a bounded output budget at a nominal 240 Hz. Tagged output is excluded from Raw Input processing.
+
+\item \textbf{Location: }/\allowbreak{}src/\allowbreak{}Mouse\allowbreak{}Smoother\allowbreak{}Windows.
+
+\item \textbf{Where it is taken from: }Written by the team. Raw Input and SendInput are Win32 APIs called through P/Invoke.
+
+\item \textbf{Queued path.} Fig.~\ref{fig:imported-architecture-2} shows the immediate and queued paths.
+
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\begin{tabular}{@{}c@{}}
+\textbf{Raw Input} $\longrightarrow$ publish to FOV and recorder $\longrightarrow$ gate correction on an active target\\[3pt]
+$\downarrow$\\[-1pt]
+Compute sensitivity-scaled delta and replenish the speed budget\\[3pt]
+$\swarrow \hspace{44mm}\searrow$\\
+\begin{tabular}{p{.40\textwidth}p{.40\textwidth}}
+\centering\textbf{Immediate path}\par
+Zero smoothing and negligible queue\par
+Send the difference from physical motion. &
+\centering\arraybackslash\textbf{Queued path}\par
+Compensate the physical delta and queue the scaled movement.\par
+Replay budgeted steps at a nominal 240 Hz.
+\end{tabular}
+\end{tabular}
+\caption{Current mouse correction and raw-input sharing.}
+\label{fig:imported-architecture-2}
+\end{figure*}
+
+\begingroup
+\small
+\renewcommand{\arraystretch}{1.14}
+\begin{table*}[!t]
+\centering
+\caption{Main Classes of MouseSmootherWindows}\label{tab:imported-architecture-5}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.36\linewidth}>{\raggedright\arraybackslash}p{0.60\linewidth}@{}}
+\toprule
+\textbf{Class} & \textbf{Role} \\
+\midrule
+Mouse\allowbreak{}Smoother\allowbreak{}Engine & Per-event correction gain, movement budget, tagged output, and diagnostics \\
+MainForm & UserControl; settings UI and RawMouseMoved event for other modules \\
+NativeMethods (Input, MouseInput) & SendInput declarations \\
+\bottomrule
+\end{tabular}
+\end{table*}
+\endgroup
+
+\Needspace{4\baselineskip}
+
+\subsubsection{Module 4: FovCorrection (M4)}
+
+\begin{itemize}
+
+\item \textbf{Purpose: }Implements FR-11 (dynamic vignette) and center magnification, which narrows the perceived field of view when the player moves.
+
+\item \textbf{Functionality: }FovEngine runs a 16 ms timer. The vignette darkens the edges of the target window as mouse speed rises or movement keys are held, narrowing in 0.12 s and opening again over 0.55 s. The field-size slider is neutral at 50. Smaller settings shrink the center and larger settings magnify it. Sharpening is optional. When Windows Graphics Capture and Direct3D 11 are available, GpuWarp does capture, warp, sharpening and display on the GPU; otherwise FovWarp runs on the CPU with the long side limited to 1,920 px. FrameStabilizer provides an experimental shake stabilization demo.
+
+\item \textbf{Location: }/\allowbreak{}src/\allowbreak{}Fov\allowbreak{}Correction. Settings: \%LOCALAPPDATA\%\textbackslash{}Motion\allowbreak{}Sickness\allowbreak{}Detector\textbackslash{}fov-settings.\allowbreak{}json.
+
+\item \textbf{Where it is taken from: }Written by the team. Uses the Vortice.\allowbreak{}Direct3D11 and Vortice.\allowbreak{}Direct\allowbreak{}Composition NuGet packages for Direct3D, the WinRT Windows Graphics Capture API, and OpenCvSharp for feature tracking in the stabilizer.
+
+\item \textbf{How and why it is used: }Research cited in the requirements shows that narrowing the field of view during motion reduces sickness. The GPU path was added because the CPU path still stuttered after optimization.
+
+\end{itemize}
+
+\begingroup
+\small
+\renewcommand{\arraystretch}{1.14}
+\begin{table*}[!t]
+\centering
+\caption{Main Classes of FovCorrection}\label{tab:imported-architecture-6}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.36\linewidth}>{\raggedright\arraybackslash}p{0.60\linewidth}@{}}
+\toprule
+\textbf{Class} & \textbf{Role} \\
+\midrule
+FovView & UserControl shown in the Corrections tab \\
+FovEngine & Timer loop that drives vignette and warp \\
+FovSettings, FovCalculator & Saved values and strength calculations \\
+GpuWarp, GpuMotionSample, CaptureInterop & GPU capture, shaders and WinRT interop \\
+FovWarp, WarpOverlay & CPU warp and the window that shows the result \\
+VignetteOverlay, MotionSensor & Edge-darkening window and mouse/key speed \\
+FrameStabilizer, Recording\allowbreak{}Stabilizer & Shake stabilization demo \\
+\bottomrule
+\end{tabular}
+\end{table*}
+\endgroup
+
+\Needspace{4\baselineskip}
+
+\subsubsection{Module 5: WindowRecorder (M5)}
+
+\begin{itemize}
+
+\item \textbf{Purpose: }Implements video analysis mode (FR-21, FR-23 and FR-25): records gameplay with input logs and computes a relative timeline for reviewing observable video signals.
+
+\item \textbf{Functionality: }ScreenRecorderLib records the target window to an H.264 MP4. Input times are saved to \textless{}video\textgreater{}.\allowbreak{}inputs.\allowbreak{}json and mouse speed to \textless{}video\textgreater{}.\allowbreak{}mouse-speed.\allowbreak{}json. VideoAnalyzer decodes the video once with OpenCV at about 10 samples per second, tracks up to 250 feature points with Lucas--Kanade optical flow, and estimates move m, rotation r, shake s and brightness change b. The base risk is 100 \ensuremath{\times} (0.36m\ensuremath{\prime} + 0.32r\ensuremath{\prime} + 0.22s\ensuremath{\prime} + 0.10b\ensuremath{\prime}), where the primes use a bounded response with logarithmic compression for strong signals. The scorer also includes color stimulation, input lag, frozen frames and repeated motion. Scores of 55 or more for at least 0.35 s become risk segments. The same frames are sent to M6 for FOV estimation.
+
+\item \textbf{Caching.} \path{VideoAnalysisCache} identifies a result by the analysis version, a SHA-256 hash of the path, and the size and timestamps of the video and its two logs. A matching cache entry can be reused. The cache keeps up to 100 references.
+
+\item \textbf{Location: }/\allowbreak{}src/\allowbreak{}Window\allowbreak{}Recorder. Reports: \%LOCALAPPDATA\%\textbackslash{}Motion\allowbreak{}Sickness\allowbreak{}Detector\textbackslash{}analysis\textbackslash{}reports.
+
+\item \textbf{Where it is taken from: }Written by the team. Uses ScreenRecorderLib 7.0.1 for recording and OpenCvSharp4 4.13, a .NET wrapper of the native OpenCV library, for decoding and optical flow.
+
+\item \textbf{How and why it is used: }Reusing established libraries for H.264 recording and optical flow avoids writing video code by hand; the team's code adds the risk scoring, caching and report format.
+
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\begin{tabular}{@{}c@{}}
+\textbf{MP4 and optional JSON sidecars} $\longrightarrow$ load eligible cache entry or decode frames\\[3pt]
+$\downarrow$\\
+\begin{tabular}{p{.40\textwidth}p{.40\textwidth}}
+\centering\textbf{Risk analysis}\par
+Sparse flow, luma and color stimulation\par
+Log-compressed signals and event-based adjustments &
+\centering\arraybackslash\textbf{Optional FOV helper}\par
+Stream grayscale frames and timestamps\par
+Estimate HFOV or abstain
+\end{tabular}\\[3pt]
+$\downarrow$\\
+\textbf{Timeline and saved analysis JSON} $\longrightarrow$ user-selected Auto-fit
+\end{tabular}
+\caption{Video analysis and report-driven settings. The risk report remains available when the FOV helper abstains.}
+\label{fig:imported-architecture-3}
+\end{figure*}
+
+\begingroup
+\small
+\renewcommand{\arraystretch}{1.14}
+\begin{table*}[!t]
+\centering
+\caption{Main Classes of WindowRecorder}\label{tab:imported-architecture-7}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.36\linewidth}>{\raggedright\arraybackslash}p{0.60\linewidth}@{}}
+\toprule
+\textbf{Class} & \textbf{Role} \\
+\midrule
+MainForm & UserControl; recording controls and analysis start \\
+Input\allowbreak{}Event\allowbreak{}Monitor, RecordingSidecars & Input timing and the two JSON log files \\
+VideoAnalyzer & Frame analysis and risk scoring \\
+VideoAnalysis (AnalysisSample, RiskSegment) & Result model \\
+Video\allowbreak{}Analysis\allowbreak{}File, Video\allowbreak{}Analysis\allowbreak{}Cache & Report JSON save/load and the cache \\
+AnalysisForm (RiskTimeline) & Result window with risk timeline \\
+Fov\allowbreak{}Classifier\allowbreak{}Plugin, FovPrediction & Python process bridge and FOV result \\
+\bottomrule
+\end{tabular}
+\end{table*}
+\endgroup
+
+\Needspace{4\baselineskip}
+
+\subsubsection{Module 6: fov-classifier (M6)}
+
+\begin{itemize}
+
+\item \textbf{Purpose: }Estimates the game's horizontal field of view from footage in which the camera turns in place, so that auto-fit can choose a center magnification.
+
+\item \textbf{Functionality: }Frame pairs are tracked with sparse Lucas--Kanade flow. A pair is kept only if a RANSAC homography fits well, the points are spread across the screen and there is real horizontal turning; the fit screens for geometric consistency using image tracks. For each candidate angle the focal length f = w / (2 tan(HFOV/\allowbreak{}2)) turns points into rays, and the best rotation is fitted with SVD. A weighted mode of the per-segment estimates (\ensuremath{\pm}4\ensuremath{{}^\circ}) gives the result when it holds at least 65\% of the weight; otherwise the module declines to answer. The angle is reported in five grades with boundaries at 65\ensuremath{{}^\circ}, 80\ensuremath{{}^\circ}, 95\ensuremath{{}^\circ} and 110\ensuremath{{}^\circ}.
+
+\item \textbf{Optional correction.} The selective GP applies an angular residual only when signed horizontal dewarping improves the fit and agrees with a sufficiently precise model estimate.
+
+\item \textbf{Location: }/\allowbreak{}src/\allowbreak{}fov-classifier; installed into \%LOCALAPPDATA\%\textbackslash{}3dviewr\textbackslash{}fov-python by Install-Fov\allowbreak{}Classifier.\allowbreak{}ps1.
+
+\item \textbf{Where it is taken from: }Written by the team in Python with NumPy and OpenCV (opencv-python-headless).
+
+\item \textbf{How and why it is used: }Python with NumPy makes the geometry and statistics quick to write and test. Running it in its own process keeps the real-time C\# path free of Python, and a missing installation only disables FOV estimation instead of the whole analysis.
+
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\begin{tabular}{@{}c@{}}
+\textbf{Candidates:} in-place yaw evidence and usable image coverage\\[2pt]
+$\downarrow$\\
+\textbf{Geometry:} sparse tracks, RANSAC background matches, SVD rotation fits\\[2pt]
+$\downarrow$\\
+\textbf{Aggregation:} shared-angle search, consistency checks and weighted mode\\[2pt]
+$\downarrow$\\
+\textbf{Optional GP:} signed warp evidence, uncertainty and residual agreement\\[2pt]
+$\downarrow$\\
+\textbf{Output:} adjusted or geometric HFOV, category and confidence, or abstention
+\end{tabular}
+\caption{HFOV estimation and optional residual calibration.}
+\label{fig:imported-architecture-4}
+\end{figure*}
+
+\begingroup
+\small
+\renewcommand{\arraystretch}{1.14}
+\begin{table*}[!t]
+\centering
+\caption{Main Files of fov-classifier}\label{tab:imported-architecture-8}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.36\linewidth}>{\raggedright\arraybackslash}p{0.60\linewidth}@{}}
+\toprule
+\textbf{File} & \textbf{Role} \\
+\midrule
+plugin.py, cli.py & Interface for M5 (--frames on stdin, JSON reply) and command-line use \\
+video.py, tracking.py & Frame reading, masks and feature tracking \\
+rotation.\allowbreak{}py, candidates.\allowbreak{}py & Background-pair filter and HFOV fit \\
+classify.py & Weighted-mode summary, confidence and grade \\
+gp.py, gp\_\allowbreak{}workflow.\allowbreak{}py & Gaussian process residual model, training and evaluation \\
+\bottomrule
+\end{tabular}
+\end{table*}
+\endgroup
+
+\Needspace{4\baselineskip}
+
+\subsubsection{Module 7: Shared (M7)}
+
+\begin{itemize}
+
+\item \textbf{Purpose and functionality: }Holds code that several modules need: WindowCatalog lists visible top-level windows with EnumWindows, WindowChoice and WindowChoiceList keep the user's selection when the list is refreshed, BrightnessMetrics provides the common luma formula, and Raw\allowbreak{}Mouse\allowbreak{}Input\allowbreak{}Listener registers for Raw Input and raises relative-movement events.
+
+\item \textbf{Location: }/\allowbreak{}src/\allowbreak{}Shared.
+
+\item \textbf{How and why it is used: }Each project includes these files with \textless{}Compile Include\textgreater{} instead of referencing a library, so every module can still be built and run alone with one consistent implementation.
+
+\end{itemize}
+
+\Needspace{4\baselineskip}
+
+\subsubsection{Module 8: PrivacyStorage (separate source)}
+\path{src/PrivacyStorage} contains local storage and privacy helpers, including PrivacyManager and LocalDataStore. The Control Center project does not reference this folder. The shipped recording path saves local artifacts through WindowRecorder. Integrated consent and automatic retention are outside the delivered scope.
+
+\subsubsection{Module 9: ControlCenterCli (M9)}
+\path{src/ControlCenterCli} uses the shared current-user pipe protocol. It connects to a running Control Center process and sends commands with explicit arguments. The same host handler validates corrections initiated from the optional AI tab after approval.

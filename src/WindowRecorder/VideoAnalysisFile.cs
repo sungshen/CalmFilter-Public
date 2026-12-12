@@ -79,7 +79,7 @@ public static class VideoAnalysisFile
         foreach (AnalysisSample sample in analysis.Samples)
         {
             if (sample is null || !IsValidTime(sample.TimeSeconds) || sample.TimeSeconds < previousTime ||
-                !IsValidRisk(sample.Risk))
+                !IsValidRisk(sample.Risk) || (sample.ColorStimulation is double color && !IsValidRisk(color)))
                 throw new InvalidDataException("영상 분석 결과의 타임라인 값이 올바르지 않습니다.");
             previousTime = sample.TimeSeconds;
         }

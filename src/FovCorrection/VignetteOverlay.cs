@@ -13,8 +13,11 @@ internal sealed class VignetteOverlay : Form
     private const byte EdgeAlpha = 240;
 
     private Bitmap? canvas;
+    private IntPtr memoryDc;
+    private IntPtr bitmap;
+    private IntPtr previousBitmap;
     private Rectangle lastBounds;
-    private double lastRestriction = -1;
+    private double drawnRestriction = -1;
 
     public VignetteOverlay()
     {
@@ -37,123 +40,114 @@ internal sealed class VignetteOverlay : Form
 
     protected override bool ShowWithoutActivation => true;
 
-    /// <summary>Hides the overlay and forgets the last frame, so the next <see cref="Render"/> repaints it.</summary>
     public void Conceal()
     {
-        lastRestriction = -1;
+        lastBounds = Rectangle.Empty;
         if (Visible) Hide();
     }
 
-    /// <summary>Redraws the vignette over <paramref name="bounds"/>; restriction 0 is clear, 1 is fully closed.</summary>
-    public void Render(Rectangle bounds, double restriction)
+    /// <summary>Presents the vignette over <paramref name="bounds"/> when its opacity or bounds change.</summary>
+    public bool Render(Rectangle bounds, double restriction)
     {
-        if (bounds.Width < 8 || bounds.Height < 8) return;
-        if (bounds == lastBounds && Math.Abs(restriction - lastRestriction) < 0.003) return;
-        lastBounds = bounds;
-        lastRestriction = restriction;
+        if (bounds.Width < 8 || bounds.Height < 8) return false;
+        if (!EnsureSurface(bounds.Size)) return false;
 
-        if (canvas is null || canvas.Size != bounds.Size)
+        bool redraw = Math.Abs(restriction - drawnRestriction) >= 0.003;
+        if (redraw)
         {
-            canvas?.Dispose();
-            canvas = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+            DrawMask(canvas!, restriction);
+            drawnRestriction = restriction;
         }
+        else if (bounds == lastBounds)
+            return true;
 
-        using (var g = Graphics.FromImage(canvas))
+        var size = new NativeMethods.NativeSize { Width = bounds.Width, Height = bounds.Height };
+        var source = new NativeMethods.NativePoint();
+        var destination = new NativeMethods.NativePoint { X = bounds.X, Y = bounds.Y };
+        var blend = new NativeMethods.BlendFunction
         {
-            g.CompositingMode = CompositingMode.SourceCopy;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.FromArgb(EdgeAlpha, 0, 0, 0));
-            // At restriction 0 the clear core of the ellipse reaches the window corners, so nothing is darkened.
-            double scale = Math.Sqrt(2) / (1 - Feather) * (1 - Math.Clamp(restriction, 0, 0.95));
-            float rx = (float)(bounds.Width / 2.0 * scale);
-            float ry = (float)(bounds.Height / 2.0 * scale);
-            float cx = bounds.Width / 2f;
-            float cy = bounds.Height / 2f;
-            using var path = new GraphicsPath();
-            path.AddEllipse(cx - rx, cy - ry, rx * 2, ry * 2);
-            using var brush = new PathGradientBrush(path)
-            {
-                CenterPoint = new PointF(cx, cy),
-                InterpolationColors = new ColorBlend
-                {
-                    Colors = [Color.FromArgb(EdgeAlpha, 0, 0, 0), Color.FromArgb(EdgeAlpha / 2, 0, 0, 0), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(0, 0, 0, 0)],
-                    Positions = [0f, Feather * 0.45f, Feather, 1f]
-                }
-            };
-            g.FillPath(brush, path);
-        }
-        Push(bounds.Location);
+            BlendOp = NativeMethods.AcSrcOver,
+            SourceConstantAlpha = 255,
+            AlphaFormat = NativeMethods.AcSrcAlpha
+        };
+        bool presented = NativeMethods.UpdateLayeredWindow(Handle, IntPtr.Zero, ref destination, ref size,
+            memoryDc, ref source, 0, ref blend, NativeMethods.UlwAlpha);
+        lastBounds = presented ? bounds : Rectangle.Empty;
+        return presented;
     }
 
-    private void Push(Point location)
+    private static void DrawMask(Bitmap surface, double restriction)
     {
-        if (canvas is null) return;
-        IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
-        IntPtr memoryDc = NativeMethods.CreateCompatibleDC(screenDc);
-        IntPtr bitmap = CreatePremultipliedDib(canvas, screenDc);
-        IntPtr previous = NativeMethods.SelectObject(memoryDc, bitmap);
-        try
+        using var g = Graphics.FromImage(surface);
+        g.CompositingMode = CompositingMode.SourceCopy;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Color.FromArgb(EdgeAlpha, 0, 0, 0));
+        // At restriction 0 the clear core of the ellipse reaches the window corners, so nothing is darkened.
+        double scale = Math.Sqrt(2) / (1 - Feather) * (1 - Math.Clamp(restriction, 0, 0.95));
+        float cx = surface.Width / 2f;
+        float cy = surface.Height / 2f;
+        float rx = (float)(cx * scale);
+        float ry = (float)(cy * scale);
+        using var path = new GraphicsPath();
+        path.AddEllipse(cx - rx, cy - ry, rx * 2, ry * 2);
+        using var brush = new PathGradientBrush(path)
         {
-            var size = new NativeMethods.NativeSize { Width = canvas.Width, Height = canvas.Height };
-            var source = new NativeMethods.NativePoint();
-            var destination = new NativeMethods.NativePoint { X = location.X, Y = location.Y };
-            var blend = new NativeMethods.BlendFunction
+            CenterPoint = new PointF(cx, cy),
+            InterpolationColors = new ColorBlend
             {
-                BlendOp = NativeMethods.AcSrcOver,
-                SourceConstantAlpha = 255,
-                AlphaFormat = NativeMethods.AcSrcAlpha
-            };
-            LastUpdateFailed = !NativeMethods.UpdateLayeredWindow(Handle, screenDc, ref destination, ref size, memoryDc, ref source, 0, ref blend, NativeMethods.UlwAlpha);
-        }
-        finally
-        {
-            NativeMethods.SelectObject(memoryDc, previous);
-            NativeMethods.DeleteObject(bitmap);
-            NativeMethods.DeleteDC(memoryDc);
-            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
-        }
+                Colors = [Color.FromArgb(EdgeAlpha, 0, 0, 0), Color.FromArgb(EdgeAlpha / 2, 0, 0, 0), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(0, 0, 0, 0)],
+                Positions = [0f, Feather * 0.45f, Feather, 1f]
+            }
+        };
+        g.FillPath(brush, path);
     }
 
-    public bool LastUpdateFailed { get; private set; }
-
-    /// <summary>
-    /// Copies the canvas into a top-down 32-bit DIB with premultiplied alpha, the format
-    /// UpdateLayeredWindow expects. Bitmap.GetHbitmap does not keep per-pixel alpha reliably.
-    /// </summary>
-    private static IntPtr CreatePremultipliedDib(Bitmap source, IntPtr screenDc)
+    private bool EnsureSurface(Size size)
     {
+        if (canvas?.Size == size) return true;
+        ReleaseSurface();
         var info = new NativeMethods.BitmapInfoHeader
         {
             Size = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.BitmapInfoHeader>(),
-            Width = source.Width,
-            Height = -source.Height,
+            Width = size.Width,
+            Height = -size.Height,
             Planes = 1,
             BitCount = 32
         };
-        IntPtr dib = NativeMethods.CreateDIBSection(screenDc, ref info, 0, out IntPtr bits, IntPtr.Zero, 0);
-        if (dib == IntPtr.Zero) throw new InvalidOperationException("오버레이 비트맵을 만들지 못했습니다.");
-        var rect = new Rectangle(Point.Empty, source.Size);
-        BitmapData data = source.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-        try
+        memoryDc = NativeMethods.CreateCompatibleDC(IntPtr.Zero);
+        if (memoryDc != IntPtr.Zero)
         {
-            int rowBytes = source.Width * 4;
-            var row = new byte[rowBytes];
-            for (int y = 0; y < source.Height; y++)
+            bitmap = NativeMethods.CreateDIBSection(memoryDc, ref info, 0, out IntPtr bits, IntPtr.Zero, 0);
+            if (bitmap != IntPtr.Zero)
             {
-                System.Runtime.InteropServices.Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, rowBytes);
-                System.Runtime.InteropServices.Marshal.Copy(row, 0, bits + y * rowBytes, rowBytes);
+                previousBitmap = NativeMethods.SelectObject(memoryDc, bitmap);
+                if (previousBitmap != IntPtr.Zero)
+                {
+                    // GDI+ draws directly into the reusable, top-down premultiplied DIB.
+                    canvas = new Bitmap(size.Width, size.Height, size.Width * 4, PixelFormat.Format32bppPArgb, bits);
+                    return true;
+                }
             }
         }
-        finally
-        {
-            source.UnlockBits(data);
-        }
-        return dib;
+        ReleaseSurface();
+        return false;
+    }
+
+    private void ReleaseSurface()
+    {
+        canvas?.Dispose();
+        canvas = null;
+        if (previousBitmap != IntPtr.Zero) NativeMethods.SelectObject(memoryDc, previousBitmap);
+        if (bitmap != IntPtr.Zero) NativeMethods.DeleteObject(bitmap);
+        if (memoryDc != IntPtr.Zero) NativeMethods.DeleteDC(memoryDc);
+        previousBitmap = bitmap = memoryDc = IntPtr.Zero;
+        lastBounds = Rectangle.Empty;
+        drawnRestriction = -1;
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) canvas?.Dispose();
+        if (disposing) ReleaseSurface();
         base.Dispose(disposing);
     }
 }

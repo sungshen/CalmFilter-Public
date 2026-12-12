@@ -2,7 +2,7 @@ namespace ControlCenter;
 
 public sealed partial class MainForm
 {
-    private Control CreateAccordionSection(string title, Control content)
+    private Control CreateAccordionSection(string title, Control content, bool integrated = false)
     {
         var section = new Panel
         {
@@ -17,7 +17,7 @@ public sealed partial class MainForm
             Size = new Size(450, content.Height),
             BackColor = Color.Transparent
         };
-        content.Dock = DockStyle.Fill;
+        content.Dock = DockStyle.Top;
         body.Controls.Add(content);
 
         var header = new Button
@@ -40,9 +40,19 @@ public sealed partial class MainForm
 
         section.Controls.Add(body);
         section.Controls.Add(header);
-        var item = new AccordionSection(title, section, body, header, AccordionHeaderHeight + content.Height);
-        integratedSections.Add(item);
+        var item = new AccordionSection(title, section, body, header) { IsExpanded = true };
+        if (integrated) integratedSections.Add(item);
+        UpdateAccordionHeader(item);
         header.Click += (_, _) => ToggleAccordionSection(item);
+        content.SizeChanged += (_, _) =>
+        {
+            if (body.Height == content.Height) return;
+            body.Height = content.Height;
+            if (ReferenceEquals(accordionAnimationTarget, item) && item.IsExpanded)
+                accordionAnimationTargetHeight = item.ExpandedHeight;
+            else if (item.IsExpanded)
+                section.Height = item.ExpandedHeight;
+        };
         return section;
     }
 
@@ -63,6 +73,15 @@ public sealed partial class MainForm
             UpdateAccordionHeader(section);
         }
         drawerAnimationTimer.Start();
+    }
+
+    private void FinishAccordionAnimation()
+    {
+        drawerAnimationTimer.Stop();
+        revealingSectionsSequentially = false;
+        if (accordionAnimationTarget is { } section)
+            SetAccordionSectionHeight(section, section.IsExpanded ? section.ExpandedHeight : AccordionHeaderHeight);
+        accordionAnimationTarget = null;
     }
 
     private void ToggleAccordionSection(AccordionSection section)
@@ -157,16 +176,15 @@ public sealed partial class MainForm
         public Panel Root { get; }
         public Panel Body { get; }
         public Button Header { get; }
-        public int ExpandedHeight { get; }
+        public int ExpandedHeight => AccordionHeaderHeight + Body.Height;
         public bool IsExpanded { get; set; }
 
-        public AccordionSection(string title, Panel root, Panel body, Button header, int expandedHeight)
+        public AccordionSection(string title, Panel root, Panel body, Button header)
         {
             Title = title;
             Root = root;
             Body = body;
             Header = header;
-            ExpandedHeight = expandedHeight;
         }
     }
 }

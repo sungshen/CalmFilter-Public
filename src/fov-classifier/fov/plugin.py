@@ -20,16 +20,19 @@ def main(argv=None):
     parser.add_argument("--gp-model")
     args = parser.parse_args(argv)
     version, uncertainty = MODEL_VERSION, None
+    input_options = {"config": args.config}
     try:
         if args.gp_model:
-            from .gp import load
+            from .gp import HORIZONTAL_WARP_CALIBRATION, load
             from .gp_workflow import MODEL_VERSION as GP_VERSION, correct
 
             model = load(args.gp_model)
+            if model.calibration == HORIZONTAL_WARP_CALIBRATION:
+                input_options["probe_warp"] = True
         if args.frames:
-            result = _analyze_frames(pipe_frames(sys.stdin.buffer), config=args.config)
+            result = _analyze_frames(pipe_frames(sys.stdin.buffer), **input_options)
         else:
-            result = _analyze_result(args.video, config=args.config)
+            result = _analyze_result(args.video, **input_options)
         if args.gp_model:
             result, uncertainty = correct(result, model, load_settings(args.config))
             if uncertainty is not None:

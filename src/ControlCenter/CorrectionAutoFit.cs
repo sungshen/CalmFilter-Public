@@ -10,7 +10,7 @@ internal sealed record CorrectionAutoFit(
     int? ColorModeIndex,
     int? MouseSensitivity,
     int? MouseMaximumSpeed,
-    int? FovWarpStrength)
+    int? FovZoom)
 {
     private const double LumaScale = 255;
     private const double ReferenceMouseSpeed = 1000;
@@ -20,17 +20,57 @@ internal sealed record CorrectionAutoFit(
 
     internal bool HasVideo => BrightnessStrength.HasValue || ColorModeIndex.HasValue;
     internal bool HasMouse => MouseSensitivity.HasValue;
-    internal bool HasSettings => HasVideo || HasMouse || FovWarpStrength.HasValue;
+    internal bool HasSettings => HasVideo || HasMouse || FovZoom.HasValue;
 
-    internal CorrectionSettings ApplyTo(CorrectionSettings current) => current with
+    internal const double TargetRisk = 50;
+
+    internal CorrectionSettings Accumulate(CorrectionSettings current, IReadOnlyCollection<VideoAnalysis> added)
     {
-        BrightnessStrength = BrightnessStrength ?? current.BrightnessStrength,
-        DarkThreshold = DarkThreshold ?? current.DarkThreshold,
-        ColorModeIndex = ColorModeIndex ?? current.ColorModeIndex,
-        MouseSensitivity = MouseSensitivity ?? current.MouseSensitivity,
-        MouseMaximumSpeed = MouseMaximumSpeed ?? current.MouseMaximumSpeed,
-        FovWarpStrength = FovWarpStrength ?? current.FovWarpStrength
-    };
+        double videoDelta = SumRiskDelta(added, report => report.Samples.Any(s => IsChannel(s.Brightness)));
+        double colorDelta = SumRiskDelta(added, report => report.Samples.Any(s => s.ColorStimulation.HasValue));
+        double mouseDelta = SumRiskDelta(added, report => report.Samples.Count(s => s.MouseSpeed is >= 1) >= MinimumActiveMouseSamples);
+        double fovDelta = SumRiskDelta(added, report => ReliableFovConfidence(report) > 0);
+        int zoom = current.FovZoom ?? FovCorrection.FovView.NeutralZoom;
+        int neutral = FovCorrection.FovView.NeutralZoom;
+        if (fovDelta != 0 && FovZoom is int fittedZoom)
+        {
+            int step = Math.Max(8, (fittedZoom - neutral) / 2);
+            zoom = fovDelta > 0
+                ? Adjust(zoom, fovDelta * step, 0, 100)
+                : MoveToward(zoom, neutral, -fovDelta * step);
+        }
+
+        double sensitivityDelta = mouseDelta * (MouseSensitivity ?? 100) / 4;
+        int sensitivity = mouseDelta >= 0
+            ? Adjust(current.MouseSensitivity, -sensitivityDelta, CorrectionSettings.MinMouseSensitivity, CorrectionSettings.MaxMouseSensitivity)
+            : MoveToward(current.MouseSensitivity, 100, -sensitivityDelta);
+
+        return current with
+        {
+            BrightnessStrength = Adjust(current.BrightnessStrength, videoDelta * (BrightnessStrength ?? 50) / 2, 0, 100),
+            DarkThreshold = videoDelta > 0 ? DarkThreshold ?? current.DarkThreshold : current.DarkThreshold,
+            ColorModeIndex = colorDelta > 0 ? ColorModeIndex ?? current.ColorModeIndex : current.ColorModeIndex,
+            ColorStrength = Adjust(current.ColorStrength, colorDelta * 50, 0, 100),
+            MouseSensitivity = sensitivity,
+            MouseMaximumSpeed = Adjust(current.MouseMaximumSpeed, -mouseDelta * Math.Max(1000, (MouseMaximumSpeed ?? 5000) / 2),
+                CorrectionSettings.MinMouseSpeed, CorrectionSettings.MaxMouseSpeed),
+            FovZoom = fovDelta == 0 ? current.FovZoom : zoom
+        };
+    }
+
+    private static double SumRiskDelta(IEnumerable<VideoAnalysis> reports, Func<VideoAnalysis, bool> hasSignal) =>
+        reports.Where(report => report.Samples.Count > 0 && hasSignal(report))
+            .Sum(report => (report.AverageRisk - TargetRisk) / TargetRisk);
+
+    private static int MoveToward(int value, int target, double distance) =>
+        Adjust(value, Math.Sign(target - value) * distance, Math.Min(value, target), Math.Max(value, target));
+
+    private static int Adjust(int value, double delta, int minimum, int maximum)
+    {
+        if (delta == 0) return value;
+        int step = Math.Sign(delta) * Math.Max(1, (int)Math.Round(Math.Abs(delta)));
+        return RoundWithin((double)value + step, minimum, maximum);
+    }
 
     internal static CorrectionAutoFit Calculate(IReadOnlyCollection<VideoAnalysis> reports)
     {
@@ -131,7 +171,8 @@ internal sealed record CorrectionAutoFit(
         {
             double degrees = fovSum / fovWeight;
             double amount = Unit((degrees - 80) / 40);
-            fieldOfView = RoundWithin(65 * amount * (0.65 + 0.35 * fovWeight / fovReports), 0, 65);
+            fieldOfView = FovCorrection.FovView.ZoomFromLegacyStrength(
+                RoundWithin(65 * amount * (0.65 + 0.35 * fovWeight / fovReports), 0, 65));
         }
 
         return new CorrectionAutoFit(brightnessStrength, darkThreshold, colorMode, sensitivity, mouseMaximum, fieldOfView);

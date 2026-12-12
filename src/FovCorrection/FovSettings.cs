@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace FovCorrection;
 
@@ -11,7 +12,7 @@ internal sealed class FovSettings
     /// <summary>Largest share of the view the vignette may cover during fast motion, in percent.</summary>
     public int MaxRestrictionPercent { get; set; } = 35;
 
-    /// <summary>Mouse speed (px/s) at which the vignette reaches its maximum.</summary>
+    /// <summary>Physical mouse speed (counts/s) at which the vignette reaches its maximum.</summary>
     public int FullEffectSpeed { get; set; } = 1800;
 
     /// <summary>Vignette that stays on even when the view is still, in percent.</summary>
@@ -24,7 +25,13 @@ internal sealed class FovSettings
 
     public bool UseVignette { get; set; } = true;
 
-    public int WarpStrength { get; set; } = 35;
+    [JsonIgnore]
+    public bool UseStabilizationDemo { get; set; }
+
+    public int Zoom { get; set; } = FovView.NeutralZoom;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? WarpStrength { get; set; }
 
     public int WarpSharpness { get; set; } = 30;
 
@@ -36,8 +43,15 @@ internal sealed class FovSettings
     {
         try
         {
-            if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<FovSettings>(File.ReadAllText(FilePath)) ?? new FovSettings();
+            if (File.Exists(FilePath) && JsonSerializer.Deserialize<FovSettings>(File.ReadAllText(FilePath)) is { } settings)
+            {
+                if (settings.WarpStrength is int legacyStrength)
+                {
+                    settings.Zoom = FovView.ZoomFromLegacyStrength(legacyStrength);
+                    settings.WarpStrength = null;
+                }
+                return settings;
+            }
         }
         catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
         {

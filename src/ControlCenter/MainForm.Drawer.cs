@@ -1,16 +1,29 @@
+using System.Diagnostics;
 using MotionSickness.Common;
 
 namespace ControlCenter;
 
 public sealed partial class MainForm
 {
+    private const int DockMargin = 14;
+    private const double DockAnimationMilliseconds = 190;
+    private Point? locationBeforeMinimize;
+    private Point slideStart;
+    private Point slideEnd;
+    private long slideStarted;
+
     private void OpenTab(int index)
     {
-        if (index < 0 || index > 3 || (index < 2 && targetPicker.SelectedItem is not WindowChoice)) return;
+        if (WindowState == FormWindowState.Minimized ||
+            index < 0 || index >= pages.Length || (index < 2 && targetPicker.SelectedItem is not WindowChoice)) return;
+        CloseQuickFilters(restoreFocus: false);
+        if (dockAnimationTimer.Enabled)
+        {
+            dockAnimationTimer.Stop();
+            RestorePreMinimizeLocation();
+        }
         if (drawerOpen && selectedTab == index) { CollapseDrawer(); return; }
-        drawerAnimationTimer.Stop();
-        revealingSectionsSequentially = false;
-        accordionAnimationTarget = null;
+        FinishAccordionAnimation();
         selectedTab = index;
         drawerOpen = true;
         drawer.Visible = true;
@@ -30,9 +43,7 @@ public sealed partial class MainForm
 
     private void CollapseDrawer()
     {
-        drawerAnimationTimer.Stop();
-        revealingSectionsSequentially = false;
-        accordionAnimationTarget = null;
+        FinishAccordionAnimation();
         foreach (AccordionSection section in integratedSections)
         {
             section.IsExpanded = false;
@@ -54,9 +65,12 @@ public sealed partial class MainForm
         if (!drawerOpen)
         {
             OpenTab(targetPicker.SelectedItem is WindowChoice ? Math.Max(selectedTab, 0) : 3);
-            return;
         }
-        UpdateDrawerHeight();
+        else
+        {
+            UpdateDrawerHeight();
+        }
+        RecordSettingsChange();
     }
 
     private int GetDrawerHeight()
@@ -97,7 +111,62 @@ public sealed partial class MainForm
     private void DockToTopRight()
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-        Location = new Point(area.Right - Width - 14, area.Top + 14);
+        Location = FitInWorkingArea(new Point(area.Right - Width - DockMargin, area.Top + DockMargin), area);
+    }
+
+    private void MinimizeToTaskbar()
+    {
+        if (WindowState == FormWindowState.Minimized || dockAnimationTimer.Enabled) return;
+        CollapseDrawer();
+        var area = Screen.FromControl(this).WorkingArea;
+        locationBeforeMinimize = Location;
+        slideStart = Location;
+        slideEnd = FitInWorkingArea(new Point(Left, area.Bottom - Height - DockMargin), area);
+        slideStarted = Stopwatch.GetTimestamp();
+        if (slideStart == slideEnd) FinishDockSlide();
+        else dockAnimationTimer.Start();
+    }
+
+    private Point FitInWorkingArea(Point location, Rectangle area)
+    {
+        int horizontalMargin = Math.Clamp((area.Width - Width) / 2, 0, DockMargin);
+        int verticalMargin = Math.Clamp((area.Height - Height) / 2, 0, DockMargin);
+        int left = area.Left + horizontalMargin;
+        int top = area.Top + verticalMargin;
+        int right = Math.Max(left, area.Right - Width - horizontalMargin);
+        int bottom = Math.Max(top, area.Bottom - Height - verticalMargin);
+        return new Point(Math.Clamp(location.X, left, right), Math.Clamp(location.Y, top, bottom));
+    }
+
+    private void AnimateDockSlide()
+    {
+        double progress = Stopwatch.GetElapsedTime(slideStarted).TotalMilliseconds / DockAnimationMilliseconds;
+        if (progress >= 1)
+        {
+            FinishDockSlide();
+            return;
+        }
+
+        double eased = progress * progress * (3 - 2 * progress);
+        Location = new Point(
+            slideStart.X + (int)Math.Round((slideEnd.X - slideStart.X) * eased),
+            slideStart.Y + (int)Math.Round((slideEnd.Y - slideStart.Y) * eased));
+    }
+
+    private void FinishDockSlide()
+    {
+        dockAnimationTimer.Stop();
+        if (WindowState == FormWindowState.Minimized) return;
+        Location = slideEnd;
+        WindowState = FormWindowState.Minimized;
+    }
+
+    private void RestorePreMinimizeLocation()
+    {
+        if (locationBeforeMinimize is not Point previous) return;
+        locationBeforeMinimize = null;
+        var area = Screen.FromRectangle(new Rectangle(previous, Size)).WorkingArea;
+        Location = FitInWorkingArea(previous, area);
     }
 
     private void BeginDrag(object? sender, MouseEventArgs e)
@@ -108,10 +177,20 @@ public sealed partial class MainForm
         formStart = Location;
     }
 
+    private void EndDrag()
+    {
+        if (!dragging) return;
+        dragging = false;
+        RecordSettingsChange();
+    }
+
     private void ContinueDrag(object? sender, MouseEventArgs e)
     {
         if (!dragging) return;
         Point now = Cursor.Position;
+        if (now == dragStart && Location == formStart) return;
+        dockAnimationTimer.Stop();
+        locationBeforeMinimize = null;
         Location = new Point(formStart.X + now.X - dragStart.X, formStart.Y + now.Y - dragStart.Y);
     }
 

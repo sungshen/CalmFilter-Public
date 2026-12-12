@@ -231,7 +231,8 @@ internal sealed class AnalysisForm : Form
         {
             string inputLag = sample.InputLagMilliseconds.HasValue ? $"  ·  인풋렉 {sample.InputLagMilliseconds:0}ms" : "";
             string screenLag = sample.ScreenLagMilliseconds.HasValue ? $"  ·  화면 랙 {sample.ScreenLagMilliseconds:0}ms" : "";
-            selectedTime.Text = $"{FormatPreciseTime(sample.TimeSeconds)}  ·  위험도 {sample.Risk:0}/100  ·  이동 {sample.Movement:0}  ·  회전 {sample.Rotation:0}  ·  흔들림 {sample.Shake:0}" + inputLag + screenLag;
+            selectedTime.Text = $"{FormatPreciseTime(sample.TimeSeconds)}  ·  위험도 {sample.Risk:0}/100  ·  이동 {sample.Movement:0}  ·  회전 {sample.Rotation:0}  ·  흔들림 {sample.Shake:0}" +
+                (sample.ColorStimulation is double color ? $"  ·  색상 자극 {color:0}/100" : "") + inputLag + screenLag;
         };
 
         layout.Controls.Add(header, 0, 0);
@@ -440,6 +441,7 @@ internal sealed class AnalysisForm : Form
             ("빠른 화면 이동", samples.Average(x => x.Movement) / 25),
             ("카메라 회전", samples.Average(x => x.Rotation) / 55),
             ("화면 흔들림", samples.Average(x => x.Shake) / 80),
+            ("고채도·눈부심", samples.Average(x => x.ColorStimulation.GetValueOrDefault()) / 100),
             ("밝기 급변", samples.Average(x => x.BrightnessChange) / 55),
             ("높은 인풋렉", samples.Where(x => x.InputLagMilliseconds.HasValue).Select(x => x.InputLagMilliseconds!.Value / 250).DefaultIfEmpty(0).Average()),
             ("화면 멈춤/프레임 랙", samples.Where(x => x.ScreenLagMilliseconds.HasValue).Select(x => x.ScreenLagMilliseconds!.Value / 500).DefaultIfEmpty(0).Average()),

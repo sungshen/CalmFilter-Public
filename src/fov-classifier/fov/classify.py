@@ -1,7 +1,7 @@
 from bisect import bisect_right
 from dataclasses import dataclass
 
-from .rotation import ESTIMATE_FEATURE_NAMES
+from .rotation import ESTIMATE_FEATURE_NAMES, WarpEvidence
 from .video import AnalysisError
 
 LABELS = ("매우 좁음", "좁음", "보통", "넓음", "매우 넓음")
@@ -19,6 +19,7 @@ class Classification:
     degrees: float
     confidence: float
     features: tuple[float, ...] = ()
+    warp_evidence: WarpEvidence | None = None
 
 
 def label_for_degrees(degrees, settings):
@@ -55,7 +56,14 @@ def summarize(estimates, settings):
                     for k in range(len(ESTIMATE_FEATURE_NAMES))
                 )
                 features = (float(degrees), mode_share, float(len(mode)), *fit_features)
-            return Classification(label_for_degrees(degrees, settings), degrees, confidence, features)
+            evidence = [(estimates[j].warp_evidence, estimates[j].weight) for j in mode]
+            warp_evidence = None
+            if all(probe is not None for probe, _ in evidence):
+                warp_evidence = WarpEvidence(*(
+                    sum(getattr(probe, name) * weight for probe, weight in evidence) / mode_weight
+                    for name in ("gain", "reverse_gain", "angle_shift")
+                ))
+            return Classification(label_for_degrees(degrees, settings), degrees, confidence, features, warp_evidence)
     raise AssertionError("Weighted median requires positive weights")
 
 

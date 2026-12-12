@@ -6,10 +6,10 @@ namespace FovCorrection;
 
 internal static class FovWarp
 {
-    private const double StrengthStep = 0.0055;
+    public static double CenterMagnification(int zoom) => 1 / (1 - WarpAmount(zoom - FovView.NeutralZoom));
 
-    public static double CenterMagnification(int strength) => 1 / (1 - strength * StrengthStep);
-    internal static float WarpAmount(int strength) => (float)(strength * StrengthStep);
+    // Keep the inverse mapping monotonic out to the edges (negative amounts must exceed -0.5).
+    internal static float WarpAmount(int strength) => strength * (strength < 0 ? 0.009f : 0.011f);
 
     public static Bitmap? Capture(IntPtr target, Size size, int strength, int sharpness)
     {
@@ -66,7 +66,7 @@ internal static class FovWarp
 
     private static unsafe bool Resample(Bitmap original, Bitmap output, int strength)
     {
-        double amount = strength * StrengthStep;
+        double amount = WarpAmount(strength);
         var columns = BuildAxis(original.Width, output.Width, amount);
         var rows = BuildAxis(original.Height, output.Height, amount);
         const PixelFormat format = PixelFormat.Format32bppRgb;

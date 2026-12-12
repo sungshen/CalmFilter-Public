@@ -4,6 +4,10 @@ namespace FovCorrection;
 public sealed class FovView : UserControl
 {
     // Same palette and font as the Control Center so the module blends in.
+    public const int NeutralZoom = 50;
+
+    public static int ZoomFromLegacyStrength(int strength) => NeutralZoom + (Math.Clamp(strength, 0, 100) + 1) / 2;
+
     private const string UiFont = "Gulim";
     private static readonly Color Card = Color.FromArgb(27, 41, 63);
     private static readonly Color Surface = Color.FromArgb(16, 27, 45);
@@ -21,22 +25,25 @@ public sealed class FovView : UserControl
     private readonly TrackBar maxRestriction = NewSlider(0, 60);
     private readonly TrackBar fullEffectSpeed = NewSlider(300, 6000);
     private readonly TrackBar baseRestriction = NewSlider(0, 30);
-    private readonly TrackBar warpStrength = NewSlider(0, 100);
+    private readonly TrackBar zoom = NewSlider(0, 100);
     private readonly TrackBar warpSharpness = NewSlider(0, 100);
     private readonly Label sharpnessValue = ValueLabel();
     private readonly Label warpValue = ValueLabel();
-    private readonly CheckBox useWarp = EffectCheckBox("중앙 확대 · 주변 압축", 2);
+    private readonly CheckBox useWarp = EffectCheckBox("시야 크기 보정", 2);
     private readonly CheckBox useVignette = EffectCheckBox("동적 비네트", 102);
+    private readonly CheckBox useStabilizationDemo = EffectCheckBox("실시간 흔들림 안정화 (데모)", 268);
     private readonly Label maxValue = ValueLabel();
     private readonly Label speedValue = ValueLabel();
     private readonly Label baseValue = ValueLabel();
     private readonly CheckBox movementKeys = new() { Text = "이동 키(WASD·방향키) 반영", AutoSize = true, ForeColor = TextMain, BackColor = Color.Transparent, Font = BodyFont };
-    private readonly Label errorStatus = new() { AutoSize = true, MaximumSize = new Size(390, 0), ForeColor = Color.FromArgb(255, 145, 125), Font = SmallFont, BackColor = Color.Transparent, Location = new Point(4, 266) };
+    private readonly Label errorStatus = new() { AutoSize = true, MaximumSize = new Size(390, 0), ForeColor = Color.FromArgb(255, 145, 125), Font = SmallFont, BackColor = Color.Transparent, Location = new Point(4, 344) };
     private readonly Button toggleButton = new() { Width = 164, Height = 36, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Font = new Font(UiFont, 10F, FontStyle.Bold), Cursor = Cursors.Hand, UseVisualStyleBackColor = false };
 
-    public FovView()
+    public FovView() : this(false) { }
+
+    public FovView(bool useExternalMouseInput)
     {
-        engine = new FovEngine(settings);
+        engine = new FovEngine(settings, useExternalMouseInput);
         BackColor = Card;
         AutoScroll = true;
         Font = BodyFont;
@@ -44,37 +51,39 @@ public sealed class FovView : UserControl
         maxRestriction.Value = Math.Clamp(settings.MaxRestrictionPercent, maxRestriction.Minimum, maxRestriction.Maximum);
         fullEffectSpeed.Value = Math.Clamp(settings.FullEffectSpeed, fullEffectSpeed.Minimum, fullEffectSpeed.Maximum);
         baseRestriction.Value = Math.Clamp(settings.BaseRestrictionPercent, baseRestriction.Minimum, baseRestriction.Maximum);
-        warpStrength.Value = Math.Clamp(settings.WarpStrength, warpStrength.Minimum, warpStrength.Maximum);
+        zoom.Value = Math.Clamp(settings.Zoom, zoom.Minimum, zoom.Maximum);
         warpSharpness.Value = Math.Clamp(settings.WarpSharpness, warpSharpness.Minimum, warpSharpness.Maximum);
         movementKeys.Checked = settings.ReactToMovementKeys;
         toggleButton.FlatAppearance.BorderSize = 0;
 
         useWarp.Checked = settings.UseWarp;
         useVignette.Checked = settings.UseVignette;
-        Controls.AddRange([useWarp, useVignette]);
-        AddSliderRow("확대 강도", warpStrength, warpValue, 30);
+        Controls.AddRange([useWarp, useVignette, useStabilizationDemo]);
+        useStabilizationDemo.AccessibleDescription = "화면 전체의 짧은 흔들림을 약하게 보정합니다. 빠른 회전에서는 보정이 줄어듭니다.";
+        AddSliderRow("시야 크기", zoom, warpValue, 30);
         AddSliderRow("선명도", warpSharpness, sharpnessValue, 66);
         AddSliderRow("최대 시야 축소", maxRestriction, maxValue, 130);
         AddSliderRow("최대 효과 속도", fullEffectSpeed, speedValue, 166);
         AddSliderRow("기본 비네트", baseRestriction, baseValue, 202);
         movementKeys.Location = new Point(4, 240);
         Controls.Add(movementKeys);
-        toggleButton.Location = new Point(4, 296);
+        toggleButton.Location = new Point(4, 300);
         Controls.AddRange([toggleButton, errorStatus]);
 
         useWarp.CheckedChanged += (_, _) => UpdateEffects();
         useVignette.CheckedChanged += (_, _) => UpdateEffects();
+        useStabilizationDemo.CheckedChanged += (_, _) => UpdateEffects();
         UpdateEffectControls();
-        warpSharpness.ValueChanged += (_, _) => { settings.WarpSharpness = warpSharpness.Value; SettingsChanged(); };
-        warpStrength.ValueChanged += (_, _) => { settings.WarpStrength = warpStrength.Value; SettingsChanged(); };
-        maxRestriction.ValueChanged += (_, _) => { settings.MaxRestrictionPercent = maxRestriction.Value; SettingsChanged(); };
-        fullEffectSpeed.ValueChanged += (_, _) => { settings.FullEffectSpeed = fullEffectSpeed.Value; SettingsChanged(); };
-        baseRestriction.ValueChanged += (_, _) => { settings.BaseRestrictionPercent = baseRestriction.Value; SettingsChanged(); };
+        warpSharpness.ValueChanged += (_, _) => { settings.WarpSharpness = warpSharpness.Value; SettingsChanged(warpSharpness); };
+        zoom.ValueChanged += (_, _) => { settings.Zoom = zoom.Value; SettingsChanged(zoom); };
+        maxRestriction.ValueChanged += (_, _) => { settings.MaxRestrictionPercent = maxRestriction.Value; SettingsChanged(maxRestriction); };
+        fullEffectSpeed.ValueChanged += (_, _) => { settings.FullEffectSpeed = fullEffectSpeed.Value; SettingsChanged(fullEffectSpeed); };
+        baseRestriction.ValueChanged += (_, _) => { settings.BaseRestrictionPercent = baseRestriction.Value; SettingsChanged(baseRestriction); };
         movementKeys.CheckedChanged += (_, _) => { settings.ReactToMovementKeys = movementKeys.Checked; SettingsChanged(); };
         toggleButton.Click += (_, _) =>
         {
-            engine.SetEnabled(!engine.IsEnabled);
-            RefreshState();
+            SetEnabled(!IsEnabled);
+            OptionsChanged?.Invoke(toggleButton, EventArgs.Empty);
         };
         refreshTimer.Tick += (_, _) => RefreshState();
         refreshTimer.Start();
@@ -85,10 +94,32 @@ public sealed class FovView : UserControl
 
     public bool IsEnabled => engine.IsEnabled;
 
-    public int WarpStrength
+    public void RecordRelativeMouseMove(int dx, int dy) => engine.RecordRelativeMouseMove(dx, dy);
+
+    public event EventHandler? OptionsChanged;
+
+    public sealed record Options(bool Warp, bool Vignette, bool Stabilization, int Sharpness,
+        int MaxRestriction, int FullEffectSpeed, int BaseRestriction, bool MovementKeys);
+
+    public Options CaptureOptions() => new(useWarp.Checked, useVignette.Checked, useStabilizationDemo.Checked,
+        warpSharpness.Value, maxRestriction.Value, fullEffectSpeed.Value, baseRestriction.Value, movementKeys.Checked);
+
+    public void ApplyOptions(Options options)
     {
-        get => warpStrength.Value;
-        set => warpStrength.Value = value;
+        useWarp.Checked = options.Warp;
+        useVignette.Checked = options.Vignette;
+        useStabilizationDemo.Checked = options.Stabilization;
+        warpSharpness.Value = options.Sharpness;
+        maxRestriction.Value = options.MaxRestriction;
+        fullEffectSpeed.Value = options.FullEffectSpeed;
+        baseRestriction.Value = options.BaseRestriction;
+        movementKeys.Checked = options.MovementKeys;
+    }
+
+    public int Zoom
+    {
+        get => zoom.Value;
+        set => zoom.Value = value;
     }
 
     public void SetEnabled(bool enabled)
@@ -104,25 +135,26 @@ public sealed class FovView : UserControl
         RefreshState();
     }
 
-    private void SettingsChanged()
+    private void SettingsChanged(Control? source = null)
     {
         UpdateValueLabels();
         settings.Save();
+        OptionsChanged?.Invoke(source ?? this, EventArgs.Empty);
     }
 
     private void UpdateValueLabels()
     {
         maxValue.Text = $"{maxRestriction.Value}%";
-        speedValue.Text = $"{fullEffectSpeed.Value} px/s";
+        speedValue.Text = $"{fullEffectSpeed.Value} counts/s";
         baseValue.Text = $"{baseRestriction.Value}%";
         sharpnessValue.Text = $"{warpSharpness.Value}%";
-        warpValue.Text = $"{warpStrength.Value}% · {FovWarp.CenterMagnification(warpStrength.Value):0.00}×";
+        warpValue.Text = $"{zoom.Value} · {FovWarp.CenterMagnification(zoom.Value):0.00}×";
     }
 
     private void RefreshState()
     {
         bool on = engine.IsEnabled;
-        toggleButton.Enabled = target != IntPtr.Zero && (useWarp.Checked || useVignette.Checked);
+        toggleButton.Enabled = target != IntPtr.Zero && (useWarp.Checked || useVignette.Checked || useStabilizationDemo.Checked);
         toggleButton.Text = on ? "FOV 보정 끄기" : "FOV 보정 켜기";
         toggleButton.BackColor = on ? Color.FromArgb(26, 82, 70) : Surface;
         toggleButton.FlatAppearance.MouseOverBackColor = on ? Color.FromArgb(40, 116, 96) : Color.FromArgb(35, 48, 67);
@@ -136,6 +168,7 @@ public sealed class FovView : UserControl
         engine.SetEnabled(false);
         settings.UseWarp = useWarp.Checked;
         settings.UseVignette = useVignette.Checked;
+        settings.UseStabilizationDemo = useStabilizationDemo.Checked;
         UpdateEffectControls();
         if (wasEnabled) engine.SetEnabled(true);
         SettingsChanged();
@@ -144,7 +177,7 @@ public sealed class FovView : UserControl
 
     private void UpdateEffectControls()
     {
-        warpStrength.Enabled = useWarp.Checked;
+        zoom.Enabled = useWarp.Checked;
         warpSharpness.Enabled = useWarp.Checked;
         maxRestriction.Enabled = useVignette.Checked;
         fullEffectSpeed.Enabled = useVignette.Checked;

@@ -20,6 +20,7 @@ public sealed class MainForm : UserControl
     private readonly Label statusLabel = new() { Text = "대기 중", AutoSize = true };
     private readonly System.Windows.Forms.Timer analysisTimer = new() { Interval = 300 };
     private OverlayForm? overlay;
+    private double integratedColorReduction;
     private bool analysisBusy;
     private SceneColorInfo? smoothedScene;
     public bool IntegratedMode { get; set; }
@@ -143,12 +144,13 @@ public sealed class MainForm : UserControl
         analysisTimer.Start();
     }
 
-    public void SetIntegratedOptions(int amount, int darkSceneThreshold, int modeIndex, bool showReferencePoint)
+    public void SetIntegratedOptions(int amount, int darkSceneThreshold, int modeIndex, bool showReferencePoint, int colorReduction = 0)
     {
         strength.Value = Math.Clamp(amount, strength.Minimum, strength.Maximum);
         darkThreshold.Value = Math.Clamp(darkSceneThreshold, (int)darkThreshold.Minimum, (int)darkThreshold.Maximum);
         colorMode.SelectedIndex = Math.Clamp(modeIndex, 0, colorMode.Items.Count - 1);
         referencePoint.Checked = showReferencePoint;
+        integratedColorReduction = Math.Clamp(colorReduction, 0, 100) * 0.85 / 100;
     }
 
     public void SetFilterEnabled(bool enabled)
@@ -182,16 +184,18 @@ public sealed class MainForm : UserControl
             MessageBox.Show(this, "분석할 창을 선택하세요.", "창 선택", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        overlay = new OverlayForm(selected.Handle);
-        overlay.FormClosed += (_, _) => BeginInvoke(() =>
+        var newOverlay = new OverlayForm(selected.Handle);
+        overlay = newOverlay;
+        newOverlay.FormClosed += (_, _) => BeginInvoke(() =>
         {
+            if (!ReferenceEquals(overlay, newOverlay)) return;
             overlay = null;
             toggleButton.Text = "색상 필터 켜기 (F7)";
             statusLabel.Text = "대상 창이 닫혀 필터를 종료했습니다.";
             windows.Enabled = true;
         });
-        overlay.ShowReferencePoint = referencePoint.Checked;
-        overlay.Show();
+        newOverlay.ShowReferencePoint = referencePoint.Checked;
+        newOverlay.Show();
         windows.Enabled = false;
         toggleButton.Text = "색상 필터 끄기 (F7)";
         statusLabel.Text = "화면 인식 색상 보정 작동 중";
@@ -219,7 +223,7 @@ public sealed class MainForm : UserControl
             if (overlay is not null)
             {
                 overlay.ShowReferencePoint = referencePoint.Checked;
-                overlay.SetFilter(filter.Color, filter.Opacity);
+                overlay.SetFilter(filter.Color, filter.Opacity, integratedColorReduction);
             }
         }
         finally { analysisBusy = false; }

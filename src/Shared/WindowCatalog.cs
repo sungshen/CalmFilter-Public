@@ -10,34 +10,31 @@ internal static class WindowCatalog
         bool excludeCurrentProcess = false)
     {
         var windows = new List<WindowChoice>();
-        uint currentProcessId = (uint)Environment.ProcessId;
 
         EnumWindows((handle, _) =>
         {
-            if (handle == excludedHandle || !IsWindowVisible(handle))
-                return true;
-
-            if (excludeCurrentProcess)
-            {
-                GetWindowThreadProcessId(handle, out uint processId);
-                if (processId == currentProcessId)
-                    return true;
-            }
-
-            int length = GetWindowTextLength(handle);
-            if (length <= 0)
-                return true;
-
-            var text = new StringBuilder(length + 1);
-            GetWindowText(handle, text, text.Capacity);
-            string title = text.ToString().Trim();
-            if (title.Length > 0)
-                windows.Add(new WindowChoice(handle, title));
-
+            if (handle != excludedHandle && GetTitledWindow(handle, excludeCurrentProcess) is { } window)
+                windows.Add(window);
             return true;
         }, IntPtr.Zero);
 
         return windows.ToArray();
+    }
+
+    internal static WindowChoice? GetTitledWindow(IntPtr handle, bool excludeCurrentProcess = false)
+    {
+        if (!IsWindowVisible(handle)) return null;
+        if (excludeCurrentProcess)
+        {
+            GetWindowThreadProcessId(handle, out uint processId);
+            if (processId == (uint)Environment.ProcessId) return null;
+        }
+        int length = GetWindowTextLength(handle);
+        if (length <= 0) return null;
+        var text = new StringBuilder(length + 1);
+        GetWindowText(handle, text, text.Capacity);
+        string title = text.ToString().Trim();
+        return title.Length > 0 ? new WindowChoice(handle, title) : null;
     }
 
     private delegate bool EnumWindowsProc(IntPtr handle, IntPtr parameter);

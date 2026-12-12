@@ -12,6 +12,8 @@ from .classify import FEATURE_NAMES, FEATURE_VERSION
 
 
 MODEL_FORMAT = 1
+SELECTIVE_MODEL_FORMAT = 2
+HORIZONTAL_WARP_CALIBRATION = "horizontal-cubic-v1"
 
 
 def _squared_distances(left, right):
@@ -69,6 +71,7 @@ class ResidualGP:
     noise_std: float
     _cholesky: np.ndarray = field(repr=False)
     _alpha: np.ndarray = field(repr=False)
+    calibration: str = ""
 
     @property
     def prior_std(self):
@@ -94,7 +97,7 @@ class ResidualGP:
             try:
                 np.savez_compressed(
                     output,
-                    format_version=MODEL_FORMAT,
+                    format_version=SELECTIVE_MODEL_FORMAT if self.calibration else MODEL_FORMAT,
                     feature_version=FEATURE_VERSION,
                     feature_names=FEATURE_NAMES,
                     center=self.center,
@@ -104,6 +107,7 @@ class ResidualGP:
                     length_scale=self.length_scale,
                     signal_std=self.signal_std,
                     noise_std=self.noise_std,
+                    calibration=self.calibration,
                 )
                 output.close()
                 os.replace(temporary, destination)
@@ -138,7 +142,8 @@ def load(path):
     """Load an artifact from fit() and rebuild its cached matrix factorization."""
     try:
         with np.load(path, allow_pickle=False) as archive:
-            if archive["format_version"].item() != MODEL_FORMAT:
+            version = archive["format_version"].item()
+            if version not in (MODEL_FORMAT, SELECTIVE_MODEL_FORMAT):
                 raise ValueError("Unsupported GP model format.")
             if (archive["feature_version"].item() != FEATURE_VERSION
                     or not np.array_equal(archive["feature_names"], FEATURE_NAMES)):
@@ -149,6 +154,10 @@ def load(path):
             length_scale = float(archive["length_scale"].item())
             signal_std = float(archive["signal_std"].item())
             noise_std = float(archive["noise_std"].item())
+            calibration = archive["calibration"].item() if "calibration" in archive else ""
+            required_calibration = HORIZONTAL_WARP_CALIBRATION if version == SELECTIVE_MODEL_FORMAT else ""
+            if calibration != required_calibration:
+                raise ValueError("Unsupported GP calibration for this model format.")
     except (KeyError, TypeError, EOFError, BadZipFile) as error:
         raise ValueError("Invalid GP model archive.") from error
     if center.shape != features.shape[1:] or scale.shape != center.shape:
@@ -160,4 +169,4 @@ def load(path):
         raise ValueError("Invalid GP covariance parameters.")
     cholesky, whitened = _factor(_squared_distances(features, features), residuals, length_scale, signal_std, noise_std)
     alpha = _weights(cholesky, whitened)
-    return ResidualGP(center, scale, features, residuals, length_scale, signal_std, noise_std, cholesky, alpha)
+    return ResidualGP(center, scale, features, residuals, length_scale, signal_std, noise_std, cholesky, alpha, calibration)

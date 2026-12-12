@@ -11,7 +11,7 @@ internal static class Program
         using var window = new Form
         {
             Text = "FOV 보정",
-            ClientSize = new Size(460, 380),
+            ClientSize = new Size(460, 430),
             StartPosition = FormStartPosition.CenterScreen
         };
         var targets = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };

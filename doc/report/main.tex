@@ -1,0 +1,299 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{array}
+\usepackage{booktabs,longtable,needspace,tabularx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usepackage{listings}
+\usepackage{url}
+\def\UrlBreaks{\do\/\do-\do.\do_}
+\lstset{basicstyle=\ttfamily\scriptsize, columns=fullflexible, keepspaces=true, frame=single,
+  breaklines=true, breakatwhitespace=false, aboveskip=3pt, belowskip=6pt, xleftmargin=3pt, xrightmargin=3pt,
+  framexleftmargin=3pt, framexrightmargin=3pt, showstringspaces=false, literate={’}{'}1 {‘}{`}1 {“}{``}1 {”}{''}1 {–}{-}1 {—}{--}1 {ä}{{\"a}}1}
+\renewcommand{\lstlistingname}{Pseudocode}
+
+\begin{document}
+
+\title{Calm Filter: A Personalized System for Reducing Motion Sickness in 3D Games\\{\large CSE 406 Project Team: Calm Filter}}
+
+\author{\IEEEauthorblockN{1\textsuperscript{st} Hyeonmin Choi}
+\IEEEauthorblockA{\textit{Dept. of Information Systems} \\
+\textit{Hanyang University}\\
+Seoul, South Korea \\
+daniel794@hanyang.ac.kr}
+\and
+\IEEEauthorblockN{2\textsuperscript{nd} Shin Seong}
+\IEEEauthorblockA{\textit{Dept. of Information Systems} \\
+\textit{Hanyang University}\\
+Seoul, South Korea \\
+swc7179@gmail.com}
+\and
+\IEEEauthorblockN{3\textsuperscript{rd} Jaewu Yoo}
+\IEEEauthorblockA{\textit{Dept. of Information Systems} \\
+\textit{Hanyang University}\\
+Seoul, South Korea \\
+mimikyuML2003@gmail.com}
+\and
+\IEEEauthorblockN{4\textsuperscript{th} Mai Chi Le}
+\IEEEauthorblockA{\textit{Dept. of Information Systems} \\
+\textit{Hanyang University}\\
+Seoul, South Korea \\
+maichi21@hanyang.ac.kr}
+}
+
+\maketitle
+
+\begin{abstract}
+Calm Filter is a Windows application that applies display, mouse, and field-of-view corrections to a selected game window. It records or imports gameplay and builds a relative risk timeline from image motion, brightness changes, color stimulation, and available input timing. A separate Python helper estimates horizontal field of view using rotation geometry and can selectively apply Gaussian-process (GP) residual calibration when the tracks support horizontal cubic distortion. Saved reports drive bounded Auto-fit adjustments for brightness, color, mouse sensitivity, speed limits, and field size. An optional OpenAI chat proposes correction commands for explicit user approval. We describe the source, module integration, algorithms, testing, and use cases. All 19 classifier tests passed. The evaluation covers software behavior and synthetic projection checks. Player discomfort outcomes require separate validation.
+\end{abstract}
+\begin{IEEEkeywords}
+cybersickness, motion sickness, game accessibility, input smoothing, screen overlay, optical flow, personalization, Windows
+\end{IEEEkeywords}
+
+
+\begin{table}[htbp]
+\caption{Role Assignments}
+\label{tab:1}
+\centering
+\footnotesize\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{\dimexpr 0.232\columnwidth-2\tabcolsep\relax}|>{\raggedright\arraybackslash}p{\dimexpr 0.202\columnwidth-2\tabcolsep\relax}|>{\raggedright\arraybackslash}p{\dimexpr 0.551\columnwidth-2\tabcolsep\relax}|}
+\hline
+\centering\arraybackslash\textbf{Role} & \centering\arraybackslash\textbf{Name} & \centering\arraybackslash\textbf{Task Description} \\ \hline
+User & Jaewu Yoo & Represents players who suffer from 3D motion sickness. Represents gameplay needs, reviews the recorded sessions and reports usability problems. \\ \hline
+Customer & Shin Seong & Acts as the client who requests the software on behalf of motion-sensitive players. Defines needs and priorities, approves the requirement list and acceptance criteria, and evaluates the deliverables at each milestone. \\ \hline
+Software developer & Hyeonmin Choi & Designs and implements the system: window capture, mouse input monitoring and smoothing, overlay filters, recording, video analysis and local data storage. Performs unit and integration testing. \\ \hline
+Development manager & Mai Chi Le & Plans the schedule and milestones, assigns tasks, manages the GitHub repository and documents, coordinates communication between the customer and the developer, and checks that each deliverable meets the requirements. \\ \hline
+\end{tabular}
+\end{table}
+
+\section{Introduction}
+
+\subsection{Motivation}
+
+3D games place the player inside a moving virtual camera. While the eyes report fast movement and rotation, the vestibular system in the inner ear reports that the body is sitting still. According to the sensory conflict theory, this mismatch between visual and vestibular information is the main cause of motion sickness \cite{b1}. In games it appears as cybersickness, whose symptoms are commonly grouped into nausea, oculomotor discomfort and disorientation, as measured by the Simulator Sickness Questionnaire (SSQ) \cite{b2}.
+
+Players who are sensitive to cybersickness often stop playing after a short time or avoid first-person games completely, which is why platform accessibility guidelines now ask developers to make camera shake, head bobbing, motion blur, field of view (FOV) and camera sensitivity adjustable \cite{b3}. Minecraft is a typical example. Its world is made of blocks with high-contrast edges, the view bobs while walking, the FOV widens and narrows when the player sprints or flies, and a large part of play takes place in dark caves where the player turns the camera quickly with walls very close to it. Mojang itself added motion sickness options such as FOV Effects and Distortion Effects to Minecraft Java Edition 1.16.2 \cite{b4}, which shows that the problem is recognized but not solved.
+
+The problem is also growing beyond the PC. Games are increasingly played on large TV screens through cloud gaming services \cite{b5} and even by car passengers through in-vehicle infotainment platforms \cite{b6}, and research has shown that dynamically adjusting the field of view of an in-vehicle display can reduce motion sickness \cite{b7}. A personalized and portable way to reduce motion sickness can therefore benefit players on many kinds of displays.
+
+\subsection{Problem Statement (Client's Needs)}
+
+Through discussion with our customer, we identified the following problems:
+
+\begin{itemize}
+\item \textbf{Abrupt camera rotation: }Fast mouse movement turns the camera faster than the player's brain can follow. Lowering the in-game mouse sensitivity helps, but a fixed low sensitivity makes ordinary aiming and turning feel slow and frustrating.
+\item \textbf{Unknown personal triggers: }Motion sickness can be caused by fast rotation, dark scenes, motion blur, view bobbing or sudden FOV changes. Players do not know which of these affects them most, how fast is too fast for them, or in which situations their sickness starts.
+\item \textbf{Limited and inconsistent in-game options: }Each game offers different options with different names, and some games offer almost none. Even when available, the options are static and apply the same strength in every situation.
+\item \textbf{One-size-fits-all external tools: }Existing overlay tools draw a fixed image on the screen regardless of how the camera moves. VR tools do not work for games played on a monitor.
+\item \textbf{Safety and privacy concerns: }Tools that inject code into a game or modify its files can conflict with anti-cheat systems, and recording gameplay can expose personal information shown on the screen.
+\end{itemize}
+
+Therefore the client needs software that (a) prevents abrupt camera rotation only when it exceeds what the player can tolerate, (b) helps players find their own sickness triggers and limits, (c) applies visual filters only when they are needed, (d) starts from sensible default values that are easy to adjust, (e) works without modifying the game, and (f) keeps all personal data on the user's computer.
+
+\subsection{Definition of Key Terms}
+
+\begin{itemize}
+\item \textbf{Cybersickness: }Motion-sickness-like symptoms caused by visual motion on a screen while the body is stationary.
+\item \textbf{Sensory conflict: }A mismatch between motion signals from the eyes and the vestibular system, considered the main cause of motion sickness \cite{b1}.
+\item \textbf{Optical flow: }The apparent movement of image content between frames. Large optical flow in the peripheral vision strongly suggests self-motion.
+\item \textbf{Rest frame: }A visual element that stays fixed relative to the viewer, such as a dot or frame, which the brain can use as a stable reference.
+\item \textbf{Dynamic vignetting: }Darkening or blurring the edges of the screen only while the camera moves quickly, which reduces peripheral optical flow \cite{b8}.
+\item \textbf{Input smoothing: }Dividing one large mouse movement into several smaller movements over consecutive frames, so that the camera turns gradually instead of jumping.
+\item \textbf{Speed threshold: }The mouse speed above which input smoothing is applied. It differs for each user.
+\item \textbf{SSQ: }Simulator Sickness Questionnaire, a standard 16-item questionnaire for measuring sickness symptoms \cite{b2}.
+\end{itemize}
+
+\subsection{Research on Related Software and Technology}
+\label{sec:related-software}
+
+\subsubsection{Minecraft built-in accessibility options}
+
+Minecraft provides FOV, FOV Effects, Distortion Effects and View Bobbing settings \cite{b4}. They are free and safe, and they address some of the same triggers as our system. However, they are static, they must be found and tuned manually, and they do nothing about fast rotation.
+
+\subsubsection{Gaming monitor built-in features}
+
+Some gaming monitors, such as LG UltraGear, provide an on-screen crosshair, dark-scene enhancement and motion blur reduction in the monitor menu \cite{b9}. The crosshair works as a rest frame for any game without modifying it. However, these features are switched on manually, stay the same in every situation, and are not tuned to the individual player.
+
+\subsubsection{Steady Sight (Minecraft mod)}
+
+Steady Sight is a client-side mod that adds an edge vignette, smooths one-block vertical camera steps, and applies motion-friendly vanilla settings once \cite{b10}. It is the closest Minecraft-specific solution, but it requires a mod loader, works only in Minecraft, uses fixed strength levels, and provides no way to measure personal sensitivity.
+
+\subsubsection{Mulmiyac (Steam overlay utility)}
+
+Mulmiyac is an overlay utility that draws crosshair, edge and other reference shapes over any game, with adjustable colors and opacity and per-game profiles \cite{b11}. It is available only for Windows. Like our system it does not modify the game, but its overlay is static: it does not react to camera movement, does not analyze gameplay, and does not personalize its settings.
+
+\subsubsection{OVR Locomotion Effect (SteamVR)}
+
+OVR Locomotion Effect shows vignette, tunnel and particle effects when a VR user moves with the controller, and works across VR games \cite{b12}. It proves that movement-triggered effects are effective and accepted by players, but it depends on SteamVR and cannot be used for monitor-based games.
+
+\subsubsection{Research on display-based mitigation}
+
+Fernandes and Feiner showed that subtly restricting the field of view during movement let VR users stay longer and feel more comfortable \cite{b8}. Researchers at Purdue University reported that a fixed virtual nose in the center of the view delayed the onset of simulator sickness \cite{b13}. In an in-vehicle setting, Jin et al. found that FOV adjustment reduced motion sickness, while brightness adjustment did not show a consistent effect \cite{b7}. These results support our dynamic vignette and fixed reference point filters, and suggest that brightness correction should remain an optional filter.
+
+\subsubsection{Research on AI-based cybersickness prediction}
+
+Recent studies use machine learning to predict cybersickness. Zhu et al. trained a model with head motion, eye tracking and physiological signals, and then predicted cybersickness from video frames alone at run time \cite{b14}. Ramaseri-Chandra and Reza proposed a loop in which a Random Forest model predicts a sickness score from motion data and a rule-based module adjusts the display when the score is high \cite{b15}. Most of these studies target VR headsets and use small groups of participants, and we did not find a public dataset for monitor-based games. Our system therefore collects its own data, gameplay recordings with synchronized mouse speed and discomfort markers, and uses AI only for offline analysis of recorded sessions.
+
+\begin{table}[htbp]
+\caption{Comparison of Related Software}
+\label{tab:2}
+\centering
+\footnotesize\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{\dimexpr 0.202\columnwidth-2\tabcolsep\relax}|>{\raggedright\arraybackslash}p{\dimexpr 0.157\columnwidth-2\tabcolsep\relax}|>{\raggedright\arraybackslash}p{\dimexpr 0.157\columnwidth-2\tabcolsep\relax}|>{\raggedright\arraybackslash}p{\dimexpr 0.157\columnwidth-2\tabcolsep\relax}|>{\raggedright\arraybackslash}p{\dimexpr 0.157\columnwidth-2\tabcolsep\relax}|>{\raggedright\arraybackslash}p{\dimexpr 0.157\columnwidth-2\tabcolsep\relax}|}
+\hline
+\centering\arraybackslash\textbf{Software} & \centering\arraybackslash\textbf{Mod-free} & \centering\arraybackslash\textbf{Reacts to motion} & \centering\arraybackslash\textbf{Monitor games} & \centering\arraybackslash\textbf{Personal test} & \centering\arraybackslash\textbf{Finds risky scenes} \\ \hline
+Built-in options & Yes & No & Yes & No & No \\ \hline
+Monitor OSD & Yes & No & Yes & No & No \\ \hline
+Steady Sight & No (mod) & Partly & Minecraft & No & No \\ \hline
+Mulmiyac & Yes & No & Yes & No & No \\ \hline
+OVR Locomotion & Yes & Yes & No (VR) & No & No \\ \hline
+Calm Filter & Yes & Yes & Yes & Yes & Yes \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Proposed Solution}
+Calm Filter operates alongside a windowed or borderless game on Windows. It shares one target across display, mouse and FOV corrections and the recorder. Local video analysis presents a relative risk timeline and optional horizontal FOV estimate. Auto-fit adjusts existing correction values from selected reports. The optional AI Chat offers user-reviewed correction proposals.
+
+\subsection{Scope of the Delivered Prototype}
+The delivered scope is the Windows implementation and its local video-review workflow. Clinical evaluation and equivalent support on other platforms are outside this verification.
+
+\section{Requirements}
+Table~\ref{tab:req} keeps the original requirement identifiers and describes the portions represented by the implementation. The submitted scope is the Windows x64 prototype. The identifiers below retain applicable requirements and narrow them to the implemented behavior. FR-32 through FR-34 identify features added in the final implementation.
+\begin{table}[t]
+\caption{Implemented Requirements and Use-Case Coverage}
+\label{tab:req}
+\centering\small
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{0.22\columnwidth}>{\raggedright\arraybackslash}Xp{0.105\columnwidth}@{}}
+\toprule
+IDs & Delivered behavior & Case \\
+\midrule
+FR-01--04 & Select a window, capture it and position click-through correction overlays over it. & UC-1, 6 \\
+FR-05--07 & Read relative mouse movement and apply a configurable sensitivity and speed cap while the target is active. & UC-1 \\
+FR-08, 18, 19 & Tune and toggle mouse and visual corrections in Control Center. & UC-1, 3, 6 \\
+FR-09--11, 13 & Optionally use movement keys to drive a vignette. Toggle a reference ring and adjust brightness and color tint. & UC-1 \\
+FR-20 & Save and load current settings as JSON, or share them as HEX. & UC-7 \\
+FR-21, 23, 24 & Record H.264 video and timestamped mouse data. Analyze motion, brightness changes and color stimulation. & UC-2 \\
+FR-25, 26 & Review risk on a timeline and apply bounded corrections from unique analysis reports. & UC-2, 3 \\
+FR-27 & Store recordings, analysis reports and settings locally. & UC-2 \\
+FR-32 & Control the running app with the local CLI, undo/redo and open/restore the emergency curtain. & UC-3, 8 \\
+FR-33 & Estimate horizontal FOV from suitable recorded footage. Configure real-time warp and compare stabilized video offline. & UC-1, 4 \\
+FR-34 (optional) & Ask OpenAI for correction proposals. Inspect or export the command JSON and approve changes explicitly. & UC-5 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:traceability} connects the original scope and verification status. The user operates on a windowed or borderless target. Windows permissions and graphics support can limit simulated input and capture. The software provides accessibility controls and relative risk signals. Validation of relief from motion sickness is a separate human-subjects question.
+\input{traceability}
+
+Default recording captures the selected window. An explicit visible-region mode captures a fixed screen area to include the overlays. Live correction, recording, video analysis, Auto-fit and local CLI control run without an external AI service. Optional AI chat sends text, recent conversation, CLI documentation and current correction settings to OpenAI. Microphone input is transcribed by Windows; the user can review the text before sending it.
+
+\section{Development Environment}
+The host and feature modules target x64 Windows and .NET~8. WinForms supplies the user interface. Win32 window enumeration and Raw Input support target selection and mouse data. Tagged \texttt{SendInput} events apply mouse corrections. Windows Graphics Capture and Direct3D~11 provide GPU capture and resampling. ScreenRecorderLib~7.0.1 records video and OpenCvSharp~4.13 supports decoding and optical flow. The Windows VM used the .NET~8 x64 SDK on an Apple silicon host. The HFOV helper uses Python~3.10 or later, NumPy, and CPU OpenCV. It has standalone and frame-streaming entry points. The current classifier suite was rerun on macOS 26.6.2 (25G83) with Python 3.12.16, NumPy 2.5.5 and OpenCV 5.1.0. The older CPU warp timing record does not identify the CPU, GPU, RAM or Windows build. The Windows compatibility check discussed in Section~\ref{sec:test} used a VM. Hardware details for gameplay and performance testing remain to be recorded with the next run.
+
+\subsection{Platform Rationale and Cost}
+WinForms lets the host reuse C\# controls from its standalone Windows projects. Windows-native APIs provide window capture, layered overlays, and relative input on the same platform. C\# manages the UI and live paths. Python isolates the geometry and numerical code for the optional offline helper. Development uses Git and GitHub. The existing project estimate for Windows testing includes USD~59.98 for two PC game licenses and USD~30 for one test mouse. It assumes existing computers and uses local tooling. The resulting USD~89.98 is an estimate for those items.
+
+\begin{table}[htbp]
+\caption{Cost Estimation (USD)}
+\label{tab:5}
+\centering
+\footnotesize\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{\dimexpr 0.353\columnwidth-2\tabcolsep\relax}|>{\raggedright\arraybackslash}p{\dimexpr 0.091\columnwidth-2\tabcolsep\relax}|>{\raggedright\arraybackslash}p{\dimexpr 0.141\columnwidth-2\tabcolsep\relax}|>{\raggedright\arraybackslash}p{\dimexpr 0.400\columnwidth-2\tabcolsep\relax}|}
+\hline
+\centering\arraybackslash\textbf{Item} & \centering\arraybackslash\textbf{Qty} & \centering\arraybackslash\textbf{Cost} & \centering\arraybackslash\textbf{Note} \\ \hline
+Development computers & 4 & 0 & Already owned by team members \\ \hline
+Development software and libraries & - & 0 & Free tooling and open-source libraries \\ \hline
+GitHub repository and CI & - & 0 & GitHub Student Developer Pack \\ \hline
+Minecraft: Java \& Bedrock Edition for PC & 2 & 59.98 & USD 29.99 each, for members who do not own the game \\ \hline
+1000 Hz gaming mouse & 1 & 30.00 & Optional measurement equipment \\ \hline
+Windows code signing certificate & 0 & 0 & Excluded from the estimate \\ \hline
+Total &  & 89.98 &  \\ \hline
+\end{tabular}
+\end{table}
+
+
+\subsection{Software in Use}
+The Windows application uses WinForms, ScreenRecorderLib 7.0.1, OpenCvSharp4.Windows 4.13.0.20260627 and the Vortice Direct3D11 and DirectComposition packages 3.8.3. It uses System.Speech 8.0.0 for optional Windows speech input. The Python helper uses NumPy and OpenCV for geometry and optical flow. The optional chat requires OpenAI API access and usage-based API charges are outside the local prototype cost estimate.
+
+\subsection{Team Roles}
+The project assignments identify Hyeonmin Choi as software developer, Shin Seong as customer, Jaewu Yoo as user representative, and Mai Chi Le as development manager. Their assigned responsibilities include architecture and integration, acceptance criteria and UI review, gameplay recording and report evaluation, and repository and milestone coordination, respectively. Table~\ref{tab:recorded-work} lists selected work identifiable in the repository history.
+
+
+\begin{table}[htbp]
+\caption{Assigned Responsibilities in the Integrated Project}
+\small\centering
+\begin{tabularx}{\columnwidth}{@{}p{.24\columnwidth}X@{}}
+\toprule
+Role & Responsibility \\
+\midrule
+Software developer & Module interfaces, Windows input and capture, and application integration. \\
+Customer & Acceptance criteria, UI review and correction requirements. \\
+User representative & Gameplay recordings, report review and use-case evaluation. \\
+Development manager & Repository, milestone coordination and documentation. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[t]
+\centering\small
+\caption{Selected Repository Contributions}
+\label{tab:recorded-work}
+\begin{tabularx}{\linewidth}{@{}p{.23\linewidth}X@{}}
+\toprule
+Git author & Recorded work \\
+\midrule
+Shin Seong & Video-only inference, bidirectional warp and history, color-aware risk and CLI, AI proposal flow and selective GP (a380b51, 0b2a30d, 13bb5ee, 3a14f44, b6c2778). \\
+MLmimikyu & Stabilization comparison, low-latency correction updates and quick-filter wheel (52267d0, 86d7c9b, 4a4b0a9). \\
+Mai Chi & Integrated report files and illustrated submission revision (9671c40, 89c6e6c). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\input{specifications}
+
+\section{Architecture Design and Implementation}
+\label{sec:impl}
+\input{architecture}
+\input{implementation}
+\input{use-cases}
+
+\input{discussion}
+\section{Conclusion}
+Calm Filter integrates Windows game-window corrections, recording, relative risk analysis and report-driven configuration. The classifier tests verify that residual correction requires signed warp evidence and that a rejected GP leaves the geometric result available. The measured scope covers software behavior and synthetic angle accuracy. Real-game HFOV accuracy, GPU-versus-CPU latency under matching conditions and player discomfort outcomes remain open.
+
+\begin{thebibliography}{00}
+\bibitem{projectsource} Calm Filter team, \emph{3dviwer Source Code}, GitHub, master at commit \texttt{d25e8d1}. [Online]. Available: \url{https://github.com/MLmimikyu/3dviwer/tree/d25e8d1}
+\bibitem{projecttiming} Calm Filter team, \emph{FOV Experiment Report}, GitHub. [Online]. Available: \url{https://github.com/MLmimikyu/3dviwer/blob/d25e8d1/doc/FOV_EXPERIMENT_REPORT.md}
+\bibitem{b1} J. T. Reason and J. J. Brand, Motion Sickness. London, U.K.: Academic Press, 1975.
+\bibitem{b2} R. S. Kennedy, N. E. Lane, K. S. Berbaum, and M. G. Lilienthal, ``Simulator sickness questionnaire: An enhanced method for quantifying simulator sickness,'' Int. J. Aviation Psychology, vol. 3, no. 3, pp. 203--220, 1993.
+\bibitem{b3} Microsoft, ``Xbox Accessibility Guideline 117.'' [Online]. Available: \url{https://devdocs.xbox.com/gaming/accessibility/xbox-accessibility-guidelines/117}
+\bibitem{b4} Can I Play That?, ``Minecraft Java Edition pre-release update introduces motion sickness accessibility options,'' Jul. 30, 2020. [Online]. Available: \url{https://caniplaythat.com/2020/07/30/minecraft-java-edition-pre-release-update-adds-motion-sickness-accessibility-options/}
+\bibitem{b5} LG Electronics, ``webOS LG Gaming Portal.'' [Online]. Available: \url{https://www.lg.com/uk/tvs-soundbars/webos-lg-gaming-portal/}
+\bibitem{b6} The Desk, ``LG to offer Xbox games, Zoom calls in cars through webOS,'' Sep. 2025. [Online]. Available: \url{https://thedesk.net/2025/09/lg-auto-webos-zoom-xbox-gaming-cars/}
+\bibitem{b7} Y. Jin, J. Son, T. Kim, H. Kim, S. Bang, and H. Kim, ``Modulation of in-vehicle display parameters to reduce motion sickness,'' Electronics, vol. 14, no. 11, Art. no. 2249, 2025.
+\bibitem{b8} A. S. Fernandes and S. K. Feiner, ``Combating VR sickness through subtle dynamic field-of-view modification,'' in Proc. IEEE Symp. 3D User Interfaces (3DUI), 2016, pp. 201--210.
+\bibitem{b9} LG Electronics, ``UltraGear gaming monitor 27GN650-B.'' [Online]. Available: \url{https://www.lg.com/sg/monitors/fhd-qhd/27gn650-b/}
+\bibitem{b10} ``Steady Sight,'' Modrinth. [Online]. Available: \url{https://modrinth.com/mod/steady-sight}
+\bibitem{b11} Bursia, ``[Mulmiyac] for 3D motion sickness,'' Steam, 2025. [Online]. Available: \url{https://store.steampowered.com/app/3873150}
+\bibitem{b12} ``This PC tool helps prevent VR motion sickness,'' MIXED. [Online]. Available: \url{https://mixed-news.com/en/this-pc-tool-helps-prevent-vr-motion-sickness/}
+\bibitem{b13} Purdue University, ```Virtual nose' may reduce simulator sickness in video games,'' Mar. 24, 2015. [Online]. Available: \url{https://www.purdue.edu/newsroom/releases/2015/Q1/virtual-nose-may-reduce-simulator-sickness-in-video-games.html}
+\bibitem{b14} Y. Zhu, Z. Liang, Y. Wu, T. Li, and Y. Wang, ``Towards consumer-grade cybersickness prediction: Multi-model alignment for real-time vision-only inference,'' 2025, arXiv:2501.01212.
+\bibitem{b15} A. N. Ramaseri-Chandra and H. Reza, ``Dynamic cybersickness mitigation via adaptive FFR and FoV adjustments,'' 2025, arXiv:2502.03419.
+\bibitem{lk} B. D. Lucas and T. Kanade, \emph{An iterative image registration technique with an application to stereo vision}, Proc. IJCAI, 1981. \url{https://ijcai.org/proceedings/1981/127}
+\bibitem{gp} C. E. Rasmussen and C. K. I. Williams, \emph{Gaussian Processes for Machine Learning}. MIT Press, 2006, ch. 2. \url{https://gaussianprocess.org/gpml/chapters/RW2.pdf}
+\end{thebibliography}
+
+\end{document}

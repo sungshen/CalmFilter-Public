@@ -7,7 +7,7 @@ namespace WindowRecorder;
 internal sealed class VideoAnalysisCache(string directory, string reportDirectory)
 {
     // Bump when analysis changes in a way that invalidates earlier results.
-    private const int AnalysisVersion = 6;
+    private const int AnalysisVersion = 8;
     private const int MaxEntries = 100;
     private const string CacheExtension = ".analysis.json";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);

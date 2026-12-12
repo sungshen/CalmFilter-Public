@@ -55,6 +55,25 @@ class ClassifierTests(unittest.TestCase):
         self.assertAlmostEqual(features["quadratic_flow_ratio"], np.tan(np.deg2rad(degrees / 2)) ** 2, delta=.1)
         self.assertIsNone(fit((height, width), [(source, source)] * 4))
 
+        def distort(points, amount):
+            original = (points[:, 0] - center[0]) / (width / 2)
+            x = original.copy()
+            for _ in range(6):
+                x -= (x * (1 - amount + amount * x**2) - original) / (1 - amount + 3 * amount * x**2)
+            distorted = points.copy()
+            distorted[:, 0] = x * (width / 2) + center[0]
+            return distorted
+
+        for amount in (.04, -.04):
+            with self.subTest(amount=amount):
+                distorted_pairs = [(distort(before, amount), distort(after, amount)) for before, after in pairs]
+                estimate = fit((height, width), distorted_pairs, probe_warp=True)
+                self.assertIsNotNone(estimate)
+                evidence = estimate.warp_evidence
+                self.assertIsNotNone(evidence)
+                self.assertGreater(amount * (evidence.gain - evidence.reverse_gain), 0.)
+
+
 
 class PluginTests(unittest.TestCase):
     def run_plugin(self, **mock_args):

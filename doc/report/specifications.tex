@@ -1,0 +1,43 @@
+\section{Specifications}
+\subsection{Live target and correction control}
+For FR-01--04, enumerate visible titled top-level windows with \texttt{EnumWindows}. Keep selection by window handle (HWND), then give that handle to all correction modules and the recorder. Follow the target client's screen bounds and hide the overlay when the target is unavailable or minimized. The corrections tab and the minimized quick-filter wheel provide toggles. Use a windowed or borderless game for overlay operation.
+
+For FR-05--11 and FR-13, consume relative Raw Input and publish it to the correction, FOV and recording modules through the shared listener. Mouse correction uses a configured speed allowance and sensitivity. The vignette can react to mouse movement or monitored movement keys. The reference ring supplies a fixed visual point. The display filter derives tint and opacity from captured luma and color statistics. The user can tune the color-stimulation reduction independently from brightness. The live FOV warp remaps the visible image, maintaining its edges. An input FOV of 50 uses the neutral scale, 0 gives the greatest center reduction, and 100 gives the greatest center enlargement.
+
+\begin{lstlisting}[caption={Relative input processing, simplified}]
+on physical pointer sample(delta, timestamp):
+    publish raw movement to recorder and FOV
+    if correction disabled or target not foreground:
+        return
+    replenish movement allowance from elapsed time
+    if smoothing == 0 and pending motion is negligible:
+        desired = limit(sensitivity * delta, allowance)
+        send tagged (desired - delta)
+    else:
+        compensate physical delta with tagged output
+        queue sensitivity * delta for budgeted replay
+on output tick:
+    send a permitted step from the queue
+\end{lstlisting}
+
+For FR-18--20, individual controls edit the active settings. The application saves its current correction settings, can import and export JSON, and can exchange a HEX representation. History snapshots capture correction values and relevant UI settings so the user can undo or redo changes during the running session. The local CLI exposes explicit commands for the host. The emergency curtain covers the chosen display with a gradual black fade and offers an English restore action while the game process continues.
+
+\subsection{Recording, analysis and feedback}
+For FR-21 and FR-23--27, explicitly start recording a target to an H.264 MP4 with timestamped input sidecars, or import a recorded MP4. The fixed visible-region option records on-screen overlays. The analyzer tracks sparse points over sampled frames, builds a relative risk signal from motion and appearance, then presents a timeline and qualifying intervals. The optional Python subprocess checks camera-rotation evidence and supplies HFOV when supported.
+
+\begin{lstlisting}[caption={Analysis and bounded Auto-fit, simplified}]
+report = analyze(video, optional_mouse_logs)
+save report with risk timeline and optional HFOV
+when user applies selected reports:
+    added = unique, valid, newly applied reports
+    for each correction with a usable input signal:
+        delta = sum((mean_risk - 50) / 50)
+                over eligible added reports
+        update current setting according to delta
+        clamp result to its supported range
+\end{lstlisting}
+
+For FR-33, estimate a candidate angle from background tracks consistent with in-place horizontal rotation, fit a shared angle over several pairs, and reject insufficient or conflicting evidence. A separately installed selective GP model can correct a supported geometric residual. For FR-34, optionally transcribe speech locally through Windows, let the user review it, and send the text only on request. The model receives the CLI reference and settings context. Show concrete command JSON, support saving it, and require user approval before dispatching a permitted correction command. Recordings and logs are not included in the AI request.
+
+\subsection{Design Evolution and Trade-offs}
+The initial proposal considered macOS, Qt/PySide6, C++ capture and input code, dense Farnebäck optical flow, questionnaire-trained risk prediction and SQLite storage. The Windows implementation uses WinForms, system capture and input APIs, sparse Lucas--Kanade correspondences, a relative risk heuristic, and MP4/JSON artifacts. These choices let modules share window and input APIs, give the FOV fit sparse track correspondences, and keep recording and analysis available offline. Historical items outside the Windows scope are tracked in Table~\ref{tab:traceability}. The optional OpenAI chat provides a separate, user-initiated control interface. The risk scoring engine itself is local.

@@ -5,31 +5,46 @@ public sealed partial class MainForm
     private Control BuildTitleBar()
     {
         var bar = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = Padding.Empty };
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Padding = new Padding(12, 0, 7, 0), BackColor = Color.Transparent };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 8, RowCount = 1, Padding = new Padding(12, 0, 7, 0), BackColor = Color.Transparent };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 27));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
         var mark = new Label { Text = "M", Dock = DockStyle.Fill, ForeColor = Color.FromArgb(13, 25, 39), BackColor = Accent, Font = new Font(UiFont, 13F, FontStyle.Bold), TextAlign = ContentAlignment.MiddleCenter, Margin = new Padding(0, 8, 0, 8) };
         var title = new Label { Text = "MOTION SICKNESS", Dock = DockStyle.Fill, ForeColor = TextMain, Font = new Font(UiFont, 10F, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(10, 0, 0, 0), Cursor = Cursors.SizeAll };
-        var minimize = ChromeButton("−", "서랍 접기");
+        var curtain = ChromeButton("Curtain", "Emergency screen curtain");
+        curtain.Font = BodyFont;
+        curtain.BackColor = Color.FromArgb(94, 49, 55);
+        curtain.FlatAppearance.MouseOverBackColor = Color.FromArgb(130, 61, 66);
+        curtain.Click += (_, _) => OpenEmergencyCurtain();
+        Disposed += (_, _) => emergencyCurtain?.Dispose();
         var expand = ChromeButton("□", "패널 크기 전환");
         var close = ChromeButton("×", "종료");
         close.FlatAppearance.MouseOverBackColor = Color.FromArgb(169, 56, 69);
         layout.Controls.Add(mark, 0, 0);
         layout.Controls.Add(title, 1, 0);
-        layout.Controls.Add(minimize, 2, 0);
-        layout.Controls.Add(expand, 3, 0);
-        layout.Controls.Add(close, 4, 0);
+        layout.Controls.Add(curtain, 2, 0);
+        layout.Controls.Add(undoButton, 3, 0);
+        layout.Controls.Add(redoButton, 4, 0);
+        layout.Controls.Add(dockButton, 5, 0);
+        layout.Controls.Add(expand, 6, 0);
+        layout.Controls.Add(close, 7, 0);
         bar.Controls.Add(layout);
         foreach (Control control in new Control[] { bar, layout, mark, title })
         {
             control.MouseDown += BeginDrag;
             control.MouseMove += ContinueDrag;
-            control.MouseUp += (_, _) => dragging = false;
+            control.MouseUp += (_, _) => EndDrag();
+            control.MouseCaptureChanged += (_, _) =>
+            {
+                if (!control.Capture) EndDrag();
+            };
         }
-        minimize.Click += (_, _) => CollapseDrawer();
+        dockButton.Click += (_, _) => MinimizeToTaskbar();
         expand.Click += (_, _) => ToggleExpanded();
         close.Click += (_, _) => Close();
         return bar;
@@ -68,11 +83,11 @@ public sealed partial class MainForm
 
     private Control BuildTabs()
     {
-        var row = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Padding = new Padding(7, 4, 7, 4), BackColor = Color.Transparent };
-        string[] labels = ["통합보정", "녹화", "자동맞춤", "데이터"];
+        var row = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = tabs.Length, RowCount = 1, Padding = new Padding(7, 4, 7, 4), BackColor = Color.Transparent };
+        string[] labels = ["통합보정", "녹화", "자동맞춤", "데이터", "Plus"];
         for (int i = 0; i < labels.Length; i++)
         {
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / tabs.Length));
             int index = i;
             var button = new Button { Text = labels[i], Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(31, 49, 74), ForeColor = TextMain, Font = new Font(UiFont, 10F, FontStyle.Bold), Margin = new Padding(2, 1, 2, 1), Enabled = true, Cursor = Cursors.Hand };
             button.UseVisualStyleBackColor = false;
@@ -87,26 +102,28 @@ public sealed partial class MainForm
 
     private void BuildDrawerPages()
     {
-        pages[0] = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Visible = false, Padding = new Padding(3) };
+        pages[0] = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Visible = false };
         pages[1] = recordingPage;
-        pages[2] = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Visible = false, Padding = new Padding(14) };
+        pages[2] = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Visible = false };
         pages[3] = dataPage;
+        pages[4] = BuildAssistantPage();
         foreach (var page in pages) drawer.Controls.Add(page);
     }
 
     private void BuildIntegratedPage()
     {
-        var brightnessCard = NewCard(430, 230);
+        var brightnessCard = NewCard(430, 280);
         brightnessCard.Controls.Add(CardTitle("밝기 · 색상"));
         AddRow(brightnessCard, "밝기 보정 강도", brightnessStrength, 42);
-        AddRow(brightnessCard, "색상 모드", colorModeButton, 98);
-        brightnessCard.Controls.Add(new Label { Text = "밝기 판정 기준", AutoSize = true, ForeColor = TextMain, Font = BodyFont, Location = new Point(16, 145), BackColor = Color.Transparent });
-        darkThreshold.Location = new Point(153, 140);
+        AddRow(brightnessCard, "색상 자극 완화", colorStrength, 94);
+        AddRow(brightnessCard, "색상 모드", colorModeButton, 147);
+        brightnessCard.Controls.Add(new Label { Text = "밝기 판정 기준", AutoSize = true, ForeColor = TextMain, Font = BodyFont, Location = new Point(16, 194), BackColor = Color.Transparent });
+        darkThreshold.Location = new Point(153, 189);
         brightnessCard.Controls.Add(darkThreshold);
-        referencePoint.Location = new Point(250, 142);
+        referencePoint.Location = new Point(250, 191);
         brightnessCard.Controls.Add(referencePoint);
         brightnessCard.Controls.Add(colorFilterButton);
-        colorFilterButton.Location = new Point(16, 178);
+        colorFilterButton.Location = new Point(16, 227);
 
         var mouseCard = NewCard(430, 261);
         mouseCard.Controls.Add(CardTitle("마우스 절대 속도 제한"));
@@ -131,71 +148,85 @@ public sealed partial class MainForm
         mouseToggleButton.Location = new Point(16, 209);
         mouseCard.Controls.Add(mouseToggleButton);
 
-        var fovCard = NewCard(430, 360);
+        var fovCard = NewCard(430, 402);
         fovCard.Controls.Add(fov);
 
-        correctionContent.Padding = new Padding(8, 1, 8, 4);
-        correctionContent.Controls.Add(CreateAccordionSection("화면 보정", brightnessCard));
-        correctionContent.Controls.Add(CreateAccordionSection("마우스 보정", mouseCard));
-        correctionContent.Controls.Add(CreateAccordionSection("FOV", fovCard));
+        correctionContent.Controls.Add(CreateAccordionSection("화면 보정", brightnessCard, integrated: true));
+        correctionContent.Controls.Add(CreateAccordionSection("마우스 보정", mouseCard, integrated: true));
+        correctionContent.Controls.Add(CreateAccordionSection("FOV", fovCard, integrated: true));
         pages[0].Controls.Add(correctionContent);
     }
 
     private void BuildRecordingPage()
     {
-        var content = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Color.Transparent };
-        content.Controls.Add(SectionTitle("현재 창 녹화"));
-        var card = NewCard(430, 190);
-        card.Controls.Add(CardTitle("녹화 제어"));
-        cursorCapture.Location = new Point(16, 48);
-        card.Controls.Add(cursorCapture);
-        recordStart.Location = new Point(16, 86);
-        recordPause.Location = new Point(150, 86);
-        recordStop.Location = new Point(270, 86);
+        var content = CreatePageContent();
+        var card = NewCard(430, 162);
+        cursorCapture.Location = new Point(16, 15);
+        captureVisibleRegion.Location = new Point(16, 43);
+        card.Controls.AddRange([cursorCapture, captureVisibleRegion]);
+        recordStart.Location = new Point(16, 77);
+        recordPause.Location = new Point(150, 77);
+        recordStop.Location = new Point(270, 77);
         recordPause.Enabled = false;
         recordStop.Enabled = false;
         card.Controls.AddRange([recordStart, recordPause, recordStop]);
-        recordStatus.Location = new Point(16, 140);
+        recordStatus.Location = new Point(16, 128);
         recordStatus.Text = "대기 중";
         card.Controls.Add(recordStatus);
-        content.Controls.Add(card);
+        content.Controls.Add(CreateAccordionSection("현재 창 녹화", card));
         recordingPage.Controls.Add(content);
     }
 
     private void BuildDataPage()
     {
-        var content = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Color.Transparent };
-        var analysisCard = NewCard(430, 140);
-        var analyze = QuietButton("기존 영상 분석");
-        analyze.Location = new Point(16, 45);
+        var content = CreatePageContent();
+        var analysisCard = NewCard(430, 109);
+        var analyze = AccentButton("기존 영상 분석");
+        analyze.Location = new Point(16, 14);
         analyze.Click += async (_, _) => await recorder.AnalyzeVideoFromDialogAsync(drawerPopup);
         var openAnalysis = QuietButton("분석 결과 JSON 열기");
-        openAnalysis.Location = new Point(194, 45);
+        openAnalysis.Location = new Point(194, 14);
         openAnalysis.Click += async (_, _) => await recorder.OpenSavedAnalysisAsync(drawerPopup);
         var saveAnalysis = QuietButton("최근 분석 결과 JSON 저장");
-        saveAnalysis.Location = new Point(16, 88);
+        saveAnalysis.Location = new Point(16, 58);
         saveAnalysis.Click += async (_, _) => await recorder.SaveLatestAnalysisAsync(drawerPopup);
-        analysisCard.Controls.AddRange([CardTitle("영상 분석"), analyze, openAnalysis, saveAnalysis]);
+        analysisCard.Controls.AddRange([analyze, openAnalysis, saveAnalysis]);
 
-        var settingsCard = NewCard(430, 101);
+        var settingsCard = NewCard(430, 66);
         var saveSettings = QuietButton("현재 설정 JSON 저장");
-        saveSettings.Location = new Point(16, 45);
+        saveSettings.Location = new Point(16, 14);
         saveSettings.Click += (_, _) => SaveCurrentSettings();
         var loadSettings = QuietButton("설정 JSON 불러오기");
-        loadSettings.Location = new Point(206, 45);
+        loadSettings.Location = new Point(206, 14);
         loadSettings.Click += (_, _) => LoadCurrentSettings();
-        settingsCard.Controls.AddRange([CardTitle("보정 설정"), saveSettings, loadSettings]);
+        settingsCard.Controls.AddRange([saveSettings, loadSettings]);
 
-        var foldersCard = NewCard(430, 101);
+        var foldersCard = NewCard(430, 66);
         var dataFolder = QuietButton("개인정보 데이터 폴더 열기");
-        dataFolder.Location = new Point(16, 45);
+        dataFolder.Location = new Point(16, 14);
         dataFolder.Click += OpenDataFolder;
         var videoFolder = QuietButton("테스트 영상 폴더 열기");
-        videoFolder.Location = new Point(226, 45);
+        videoFolder.Location = new Point(226, 14);
         videoFolder.Click += OpenVideoFolder;
-        foldersCard.Controls.AddRange([CardTitle("로컬 폴더"), dataFolder, videoFolder]);
+        foldersCard.Controls.AddRange([dataFolder, videoFolder]);
 
-        content.Controls.AddRange([analysisCard, settingsCard, foldersCard]);
+        var demoCard = NewCard(430, 66);
+        var demo = AccentButton("테스트 프로그램 열기");
+        demo.Location = new Point(16, 14);
+        demo.Click += (_, _) => RunSettingsAction("테스트 프로그램 열기", () =>
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                Path.Combine(AppContext.BaseDirectory, "ControlCenter.exe"), FovDemoForm.LaunchArgument));
+        });
+        demoCard.Controls.Add(demo);
+
+        content.Controls.AddRange([
+            CreateAccordionSection("영상 분석", analysisCard),
+            CreateAccordionSection("FOV 데모 · 105°", demoCard),
+            CreateAccordionSection("영상 흔들림 비교", BuildStabilizationComparisonCard()),
+            CreateAccordionSection("보정 설정", settingsCard),
+            CreateAccordionSection("로컬 폴더", foldersCard)
+        ]);
         dataPage.Controls.Add(content);
     }
 
@@ -227,12 +258,11 @@ public sealed partial class MainForm
 
     private static Label CardTitle(string text) => new() { Text = text, AutoSize = true, ForeColor = Accent, Font = CardTitleFont, Location = new Point(14, 12), BackColor = Color.Transparent };
 
-    private static Control SectionTitle(string title)
+    private static FlowLayoutPanel CreatePageContent() => new()
     {
-        var panel = new Panel { Width = 430, Height = 32, BackColor = Color.Transparent, Margin = new Padding(3, 3, 3, 1) };
-        panel.Controls.Add(new Label { Text = title, AutoSize = true, ForeColor = TextMain, Font = new Font(UiFont, 11.5F, FontStyle.Bold), Location = new Point(2, 0), BackColor = Color.Transparent });
-        return panel;
-    }
+        Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+        AutoScroll = true, BackColor = Color.Transparent, Padding = new Padding(11, 4, 11, 4)
+    };
 
     private static void AddRow(Control card, string label, Control control, int top)
     {

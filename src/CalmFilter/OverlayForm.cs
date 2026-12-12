@@ -50,10 +50,12 @@ internal sealed class OverlayForm : Form
 
     protected override bool ShowWithoutActivation => true;
 
-    public void SetFilter(Color color, double opacity)
+    public void SetFilter(Color color, double opacity, double colorReduction)
     {
-        targetColor = color;
-        targetOpacity = Math.Clamp(opacity, 0.02, 0.28);
+        double tint = Math.Clamp(opacity, 0.02, 0.28) * (1 - colorReduction);
+        targetOpacity = tint + colorReduction;
+        int Blend(int channel) => (int)Math.Round((channel * tint + 128 * colorReduction) / targetOpacity);
+        targetColor = Color.FromArgb(Blend(color.R), Blend(color.G), Blend(color.B));
     }
 
     private void AnimateFilter()

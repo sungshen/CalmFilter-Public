@@ -4,8 +4,6 @@ namespace FovCorrection;
 
 internal static class NativeMethods
 {
-    internal const int WhMouseLl = 14;
-    internal const int WmMouseMove = 0x0200;
     internal const int WsExTransparent = 0x20;
     internal const int WsExTopmost = 0x8;
     internal const int WsExLayered = 0x80000;
@@ -19,8 +17,6 @@ internal static class NativeMethods
     internal const int GwlExStyle = -20;
     internal const uint GwHwndPrev = 3;
 
-    internal delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
-
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativePoint { public int X; public int Y; }
 
@@ -30,16 +26,6 @@ internal static class NativeMethods
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeRect { public int Left; public int Top; public int Right; public int Bottom; }
 
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct MouseHookData
-    {
-        public NativePoint Point;
-        public uint MouseData;
-        public uint Flags;
-        public uint Time;
-        public IntPtr ExtraInfo;
-    }
-
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     internal struct BlendFunction
     {
@@ -48,23 +34,6 @@ internal static class NativeMethods
         public byte SourceConstantAlpha;
         public byte AlphaFormat;
     }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    internal static extern IntPtr SetWindowsHookEx(int idHook, HookProc callback, IntPtr module, uint threadId);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool UnhookWindowsHookEx(IntPtr hook);
-
-    [DllImport("user32.dll")]
-    internal static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    internal static extern IntPtr GetModuleHandle(string? moduleName);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool GetCursorPos(out NativePoint point);
 
     [DllImport("user32.dll")]
     internal static extern short GetAsyncKeyState(int key);
@@ -113,12 +82,6 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool UpdateLayeredWindow(IntPtr handle, IntPtr destinationDc, ref NativePoint destination,
         ref NativeSize size, IntPtr sourceDc, ref NativePoint source, int colorKey, ref BlendFunction blend, int flags);
-
-    [DllImport("user32.dll")]
-    internal static extern IntPtr GetDC(IntPtr handle);
-
-    [DllImport("user32.dll")]
-    internal static extern int ReleaseDC(IntPtr handle, IntPtr dc);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct BitmapInfoHeader

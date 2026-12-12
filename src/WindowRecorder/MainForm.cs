@@ -30,17 +30,22 @@ public sealed class MainForm : UserControl
     private bool paused;
     private bool stopping;
     private bool analyzing;
+    private bool showRecordingDialogs = true;
     private CancellationTokenSource? analysisCancellation;
     private string? outputPath;
     private VideoAnalysis? lastAnalysis;
+    private AnalysisForm? analysisWindow;
     public bool IntegratedMode { get; set; }
     public bool IsRecording => recorder is not null;
     public bool IsPaused => paused;
+    public bool IsStopping => stopping;
     public bool IsAnalyzing => analyzing;
+    public bool IsComparingStabilization { get; private set; }
     public string RecordingStatus => statusLabel.Text.StartsWith("분석 완료 · 최고 위험도 ", StringComparison.Ordinal)
         ? "분석 완료"
         : statusLabel.Text;
     public string? OutputPath => outputPath;
+    public VideoAnalysis? LatestAnalysis => lastAnalysis;
     private IWin32Window DialogOwner => FindForm() is Form host ? host : this;
 
     public MainForm()
@@ -159,13 +164,105 @@ public sealed class MainForm : UserControl
     }
 
     public bool IncludeCursor { get => cursorCheck.Checked; set => cursorCheck.Checked = value; }
+    public bool CaptureVisibleRegion { get; set; }
     public void StartSelectedRecording() => StartRecording();
+
+    public void StartSelectedRecording(string path, bool overwrite)
+    {
+        if (recorder is not null || stopping || analyzing)
+            throw new InvalidOperationException("Finish the current recording or analysis first.");
+        if (windowList.SelectedItem is not WindowChoice selected || !NativeMethods.IsWindow(selected.Handle))
+            throw new InvalidOperationException("Select an available target window first.");
+        if (!string.Equals(Path.GetExtension(path), ".mp4", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("The recording output path must end in .mp4.");
+        string fullPath = Path.GetFullPath(path);
+        if (File.Exists(fullPath) && !overwrite)
+            throw new IOException("The recording file exists. Pass --overwrite true to replace it.");
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        BeginRecording(selected, fullPath, showDialogs: false);
+    }
+
     public void ToggleRecordingPause() => TogglePause();
     public void StopActiveRecording() => StopRecording();
+    public bool CancelAnalysis()
+    {
+        if (analysisCancellation is not { IsCancellationRequested: false } operation) return false;
+        operation.Cancel();
+        return true;
+    }
+
+    public async Task<VideoAnalysis> AnalyzeVideoFileAsync(string path)
+    {
+        if (recorder is not null || analyzing)
+            throw new InvalidOperationException("Finish the current recording or analysis first.");
+        return (await AnalyzeVideoAsync(path, showResult: false))!;
+    }
+
+    public async Task<VideoAnalysis> OpenAnalysisFileAsync(string path)
+    {
+        var analysis = await Task.Run(() => VideoAnalysisFile.Load(path));
+        lastAnalysis = analysis;
+        return analysis;
+    }
+
+    public void ShowLatestAnalysisWindow(IWin32Window owner)
+    {
+        if (lastAnalysis is not { } analysis) throw new InvalidOperationException("No analysis is available.");
+        analysisWindow?.Close();
+        analysisWindow = new AnalysisForm(analysis);
+        analysisWindow.Show(owner);
+    }
 
     // The integrated host forwards raw input on the WinForms message thread.
     public void RecordRelativeMouseMove(int deltaX, int deltaY) => inputMonitor?.RecordRelativeMouseMove(deltaX, deltaY);
     public void AnalyzeExistingVideo() => _ = AnalyzeVideoFromDialogAsync();
+
+    public async Task<VideoStabilizationComparison> CompareStabilizationAsync(string path,
+        Action<OpenCvSharp.Mat, TimeSpan, double, OpenCvSharp.Mat?> stabilize,
+        IProgress<int> progress, CancellationToken cancellationToken)
+    {
+        if (IsRecording || IsAnalyzing)
+            throw new InvalidOperationException("녹화나 분석이 끝난 뒤 비교해 주세요.");
+
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        analysisCancellation = cancellation;
+        analyzing = true;
+        IsComparingStabilization = true;
+        analyzeButton.Enabled = startButton.Enabled = false;
+        statusLabel.Text = "안정화 전후 비교 중…";
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                var inputs = LoadAnalysisInputs(path);
+                return VideoAnalyzer.CompareStabilization(path, inputs.Events, inputs.MouseSpeeds,
+                    progress, cancellation.Token, inputs.MouseSpeedUnit, stabilize);
+            }, cancellation.Token);
+            if (!IsDisposed) statusLabel.Text = "안정화 전후 비교 완료";
+            return result;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!IsDisposed) statusLabel.Text = "안정화 전후 비교 취소";
+            throw;
+        }
+        catch
+        {
+            if (!IsDisposed) statusLabel.Text = "안정화 전후 비교 실패";
+            throw;
+        }
+        finally
+        {
+            analysisCancellation = null;
+            analyzing = false;
+            IsComparingStabilization = false;
+            if (!IsDisposed)
+            {
+                analyzeButton.Enabled = true;
+                startButton.Enabled = recorder is null;
+            }
+        }
+    }
 
     private void StartRecording()
     {
@@ -187,21 +284,53 @@ public sealed class MainForm : UserControl
         };
         if (dialog.ShowDialog(DialogOwner) != DialogResult.OK) return;
 
-        outputPath = dialog.FileName;
+        try { BeginRecording(selected, dialog.FileName); }
+        catch (Exception error)
+        {
+            MessageBox.Show(DialogOwner, error.Message, "녹화 시작 실패", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void BeginRecording(WindowChoice selected, string path, bool showDialogs = true)
+    {
+        RecordingSourceBase source;
+        ScreenRect? crop = null;
+        if (CaptureVisibleRegion)
+        {
+            var origin = new NativeMethods.WindowPoint();
+            Screen screen = Screen.FromHandle(selected.Handle);
+            if (!NativeMethods.GetClientRect(selected.Handle, out var client) ||
+                !NativeMethods.ClientToScreen(selected.Handle, ref origin) ||
+                client.Right < 2 || client.Bottom < 2 ||
+                !screen.Bounds.Contains(new Rectangle(origin.X, origin.Y, client.Right, client.Bottom)))
+            {
+                throw new InvalidOperationException("대상 창의 내용 전체를 한 화면 안에 배치한 뒤 다시 시도하세요.");
+            }
+            crop = new ScreenRect(origin.X - screen.Bounds.Left, origin.Y - screen.Bounds.Top, client.Right, client.Bottom);
+            source = new DisplayRecordingSource(screen.DeviceName)
+            {
+                IsCursorCaptureEnabled = cursorCheck.Checked,
+                IsBorderRequired = true
+            };
+        }
+        else
+        {
+            source = new WindowRecordingSource(selected.Handle)
+            {
+                IsCursorCaptureEnabled = cursorCheck.Checked,
+                IsBorderRequired = true
+            };
+        }
+
+        outputPath = path;
+        showRecordingDialogs = showDialogs;
         var options = new RecorderOptions
         {
             SourceOptions = new SourceOptions
             {
-                RecordingSources = new List<RecordingSourceBase>
-                {
-                    new WindowRecordingSource(selected.Handle)
-                    {
-                        IsCursorCaptureEnabled = cursorCheck.Checked,
-                        IsBorderRequired = true
-                    }
-                }
+                RecordingSources = [source]
             },
-            OutputOptions = new OutputOptions { RecorderMode = RecorderMode.Video },
+            OutputOptions = new OutputOptions { RecorderMode = RecorderMode.Video, SourceRect = crop },
             VideoEncoderOptions = new VideoEncoderOptions
             {
                 Framerate = 30,
@@ -230,9 +359,18 @@ public sealed class MainForm : UserControl
             inputMonitor?.Dispose();
             inputMonitor = null;
         }
-        recorder.Record(outputPath);
-        paused = false;
-        SetRecordingUi("● 녹화 중");
+        try
+        {
+            recorder.Record(outputPath);
+            paused = false;
+            SetRecordingUi("● 녹화 중");
+        }
+        catch
+        {
+            CleanupRecorder();
+            statusLabel.Text = "녹화 실패";
+            throw;
+        }
     }
 
     private void TogglePause()
@@ -284,8 +422,15 @@ public sealed class MainForm : UserControl
             statusLabel.Text = "저장 완료 · 분석 준비 중…";
             fileLabel.Text = $"저장 위치: {e.FilePath}";
             var fallbackInputs = sidecarsSaved ? null : new AnalysisInputs(inputEvents, mouseSpeeds, pendingMouseSpeedUnit, CanCache: false);
-            _ = AnalyzeVideoAsync(e.FilePath, fallbackInputs: fallbackInputs);
+            _ = AnalyzeRecordedVideoAsync(e.FilePath, fallbackInputs, showRecordingDialogs);
         });
+    }
+
+    private async Task AnalyzeRecordedVideoAsync(string path, AnalysisInputs? fallbackInputs, bool showResult)
+    {
+        try { await AnalyzeVideoAsync(path, fallbackInputs: fallbackInputs, showResult: showResult); }
+        catch (OperationCanceledException) { }
+        catch (Exception exception) { System.Diagnostics.Trace.TraceWarning(exception.Message); }
     }
 
     private void Recorder_OnRecordingFailed(object? sender, RecordingFailedEventArgs e)
@@ -296,7 +441,8 @@ public sealed class MainForm : UserControl
             StopInputMonitoring();
             CleanupRecorder();
             statusLabel.Text = "녹화 실패";
-            MessageBox.Show(this, $"녹화 중 오류가 발생했습니다.\n\n{e.Error}", "녹화 실패", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (showRecordingDialogs)
+                MessageBox.Show(this, $"녹화 중 오류가 발생했습니다.\n\n{e.Error}", "녹화 실패", MessageBoxButtons.OK, MessageBoxIcon.Error);
         });
     }
 
@@ -410,7 +556,8 @@ public sealed class MainForm : UserControl
         }
     }
 
-    private async Task AnalyzeVideoAsync(string path, IWin32Window? owner = null, AnalysisInputs? fallbackInputs = null)
+    private async Task<VideoAnalysis?> AnalyzeVideoAsync(string path, IWin32Window? owner = null,
+        AnalysisInputs? fallbackInputs = null, bool showResult = true)
     {
         owner ??= DialogOwner;
         using var cancellation = new CancellationTokenSource();
@@ -431,20 +578,29 @@ public sealed class MainForm : UserControl
                 fovError = error;
                 return (result, inputs.CanCache && error is null);
             }, useCache: fallbackInputs is null));
-            if (IsDisposed) return;
+            if (IsDisposed) return analysis;
             statusLabel.Text = cacheHit
                 ? "저장된 분석 결과 불러옴"
                 : $"분석 완료 · 최고 위험도 {analysis.PeakRisk:0}/100";
             if (fovError is not null)
                 statusLabel.Text = $"분석 완료 · {fovError}";
-            ShowAnalysis(analysis, owner);
+            lastAnalysis = analysis;
+            if (showResult) ShowAnalysis(analysis, owner);
+            return analysis;
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!IsDisposed) statusLabel.Text = "분석 취소";
+            if (!showResult) throw;
+            return null;
+        }
         catch (Exception ex)
         {
-            statusLabel.Text = "분석 실패";
+            if (!IsDisposed) statusLabel.Text = "분석 실패";
+            if (!showResult) throw;
             if (!IsDisposed)
                 MessageBox.Show(owner, $"영상을 분석하지 못했습니다.\n\n{ex.Message}", "분석 실패", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return null;
         }
         finally
         {

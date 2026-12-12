@@ -46,38 +46,38 @@ def analyze(path, *, config=None, timings=None):
     return _analyze_result(path, config=config, timings=timings).label
 
 
-def _analyze_result(path, *, config=None, timings=None):
+def _analyze_result(path, *, config=None, timings=None, probe_warp=False):
     path = Path(path)
     if not path.is_file():
         raise AnalysisError("입력 영상 파일을 찾을 수 없습니다.")
     timings = timings if timings is not None else Timings()
     frames = video_frames(path, timings)
     try:
-        return _analyze_frames(frames, config=config, timings=timings)
+        return _analyze_frames(frames, config=config, timings=timings, probe_warp=probe_warp)
     finally:
         frames.close()
 
 
-def _analyze_frames(frames, *, config=None, timings=None):
+def _analyze_frames(frames, *, config=None, timings=None, probe_warp=False):
     try:
         settings = load_settings(config)
-        return _analyze(frames, settings, timings if timings is not None else Timings())
+        return _analyze(frames, settings, timings if timings is not None else Timings(), probe_warp=probe_warp)
     except (OSError, TypeError, ValueError, cv2.error) as error:
         raise AnalysisError(str(error)) from error
 
 
-def _analyze(frames, settings, timings):
+def _analyze(frames, settings, timings, *, probe_warp=False):
     masks = settings["masks"]
     estimates = []
     for window in select(active_frames(frames), masks, timings):
         shape, pairs, lost_tracks = segment(window, 5, masks, timings)
         began = perf_counter()
-        estimate = fit(shape, pairs)
+        estimate = fit(shape, pairs, probe_warp=probe_warp)
         timings.fitting += perf_counter() - began
         if estimate is None and lost_tracks:
             shape, pairs, _ = segment(window, 10, masks, timings)
             began = perf_counter()
-            estimate = fit(shape, pairs)
+            estimate = fit(shape, pairs, probe_warp=probe_warp)
             timings.fitting += perf_counter() - began
         if estimate is not None:
             estimates.append(estimate)

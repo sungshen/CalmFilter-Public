@@ -9,3 +9,6 @@ tmp/
 WindowRecorder-singlefile-broken.exe
 *.user
 *.suo
+
+# macOS Finder metadata
+.DS_Store

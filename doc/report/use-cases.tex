@@ -1,0 +1,95 @@
+\section{Use Cases}
+\label{sec:uc}
+These scenarios describe acceptance steps. The Minecraft screenshots in Figs.~\ref{fig:uc-corrections}--\ref{fig:uc-data} are from the supplied project PDF. They illustrate the workflows shown there. Section~\ref{sec:test} identifies recorded test results separately.
+
+\subsection{UC-1: Apply live corrections}
+\textbf{Actor:} Game player. \textbf{Entry:} A windowed or borderless game is open. \textbf{Requirements:} FR-01--03, FR-05--11, FR-13, FR-18, FR-19, FR-33.
+\begin{enumerate}
+\item Select the game in Target Window and open Corrections (Fig.~\ref{fig:uc-corrections}).
+\item Enable display, mouse or FOV correction. Try field size 50, then lower and higher values, and verify that the center appears farther away or closer.
+\item Return to the game. Move, click, scroll and switch focus. Observe the vignette release after motion and check that mouse correction stops outside the target.
+\end{enumerate}
+\textbf{Exception:} If the target closes, select an available window. An elevated game may prevent simulated input. \textbf{Result:} Enabled corrections follow the selected game window.
+\begin{figure}[t]
+\centering\includegraphics[width=\linewidth]{ui/corrections.png}
+\caption{Selecting Minecraft and opening live correction settings.}
+\label{fig:uc-corrections}
+\end{figure}
+
+\subsection{UC-2: Record a session and inspect risk}
+\textbf{Actor:} Game player. \textbf{Entry:} A target and a writable destination are available. \textbf{Requirements:} FR-02, FR-21, FR-23--25, FR-27, FR-33.
+\begin{enumerate}
+\item Start and stop a recording. Verify the MP4 and companion mouse JSON files. To include overlays, opt into visible-region capture before recording.
+\item Run analysis and inspect contributing signals at a timeline peak (Fig.~\ref{fig:uc-risk}). An existing MP4 can also be opened from Data.
+\end{enumerate}
+\textbf{Exception:} Footage with insufficient rotation yields a risk report without a usable HFOV estimate. \textbf{Result:} The video and local analysis report are available for review.
+\begin{figure}[t]
+\centering\includegraphics[width=\linewidth]{ui/risk.png}
+\caption{Analyzed Minecraft recording and relative risk timeline.}
+\label{fig:uc-risk}
+\end{figure}
+
+\subsection{UC-3: Apply report-driven corrections}
+\textbf{Actor:} Game player. \textbf{Entry:} A target is selected and a valid report exists. \textbf{Requirements:} FR-18, FR-26, FR-32.
+\begin{enumerate}
+\item Select one or more report JSON files in Auto-fit (Fig.~\ref{fig:uc-autofit}).
+\item Compare the resulting settings with their earlier values. Add another eligible recording to accumulate updates around mean risk 50.
+\item Add a copy of a previously applied report. Check that the duplicate contributes once. Undo or redo the settings change as needed.
+\end{enumerate}
+\textbf{Exception:} A missing reliable HFOV estimate preserves the current field size. \textbf{Result:} Corrections with usable evidence are updated within their ranges.
+\begin{figure}[t]
+\centering\includegraphics[width=\linewidth]{ui/auto-fit.png}
+\caption{Auto-fit report selection in the illustrated Minecraft workflow.}
+\label{fig:uc-autofit}
+\end{figure}
+
+\subsection{UC-4: Compare video stabilization}
+\textbf{Actor:} Game player. \textbf{Entry:} An MP4 is available. \textbf{Requirement:} FR-33.
+\begin{enumerate}
+\item In Data, open Stabilization Comparison and select a recorded video.
+\item Inspect original, stabilized and difference values for mean risk and P95 shake.
+\end{enumerate}
+\textbf{Exception:} Cancel if the selected recording is incorrect. \textbf{Result:} The comparison reports computed differences and preserves the source clip.
+
+\subsection{UC-5: Review an optional AI proposal}
+\textbf{Actor:} Game player. \textbf{Entry:} An OpenAI API key and network are available. \textbf{Requirement:} FR-34.
+\begin{enumerate}
+\item In AI Chat, type a correction request or transcribe it using supported Windows speech recognition. Review the text and send it.
+\item Review the proposed command and argument JSON. Optionally save the proposal.
+\item Press Apply Proposal to dispatch it. Compare the correction value before and after approval.
+\end{enumerate}
+\textbf{Exception:} If the target or correction state changed, obtain a fresh proposal. \textbf{Result:} The allowed correction changes after explicit approval.
+
+\subsection{UC-6: Toggle quick filters}
+\textbf{Actor:} Game player. \textbf{Entry:} The game is visible and Control Center is minimized. \textbf{Requirements:} FR-04, FR-19.
+\begin{enumerate}
+\item Hold the left and right mouse buttons together over the game for three seconds, or open the wheel from the notification-area icon.
+\item Release the buttons, select Screen, Mouse or FOV, then close the wheel (Fig.~\ref{fig:uc-wheel}).
+\end{enumerate}
+\textbf{Exception:} If no target can be selected under the pointer, select the game in Control Center. \textbf{Result:} The selected correction is toggled.
+\begin{figure}[t]
+\centering\includegraphics[width=\linewidth]{ui/quick-menu.png}
+\caption{Quick-filter wheel over Minecraft.}
+\label{fig:uc-wheel}
+\end{figure}
+
+\subsection{UC-7: Save and restore settings}
+\textbf{Actor:} Game player. \textbf{Entry:} The active corrections have been adjusted. \textbf{Requirements:} FR-20, FR-27.
+\begin{enumerate}
+\item Open Data, save settings as JSON, or copy their HEX representation (Fig.~\ref{fig:uc-data}).
+\item After changing a setting, load the saved JSON or paste the exported HEX string.
+\end{enumerate}
+\textbf{Exception:} An invalid settings file or HEX string reports an error. \textbf{Result:} Saved correction values are restored.
+\begin{figure}[t]
+\centering\includegraphics[width=\linewidth]{ui/data.png}
+\caption{Data tab with available settings actions.}
+\label{fig:uc-data}
+\end{figure}
+
+\subsection{UC-8: Open and restore the emergency curtain}
+\textbf{Actor:} Game player or local operator. \textbf{Entry:} Control Center is running. \textbf{Requirement:} FR-32.
+\begin{enumerate}
+\item Press Curtain, or run \texttt{show-emergency-curtain} through the connected CLI.
+\item Observe the display fade to black and use the English restore control or the CLI hide command.
+\end{enumerate}
+\textbf{Exception:} With no valid target, the host chooses the display that contains Control Center. \textbf{Result:} The curtain covers the display while the application continues running, then fades away on restore.

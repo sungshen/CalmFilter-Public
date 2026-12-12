@@ -1,71 +1,37 @@
-# ■ MOTION SICKNESS
+# 3D Viewer
 
-[English](../README.md) · **한국어**
+**게임 창의 화면·마우스·시야각을 보정하고, 녹화 영상으로 설정을 맞추는 Windows 앱입니다.**
 
-**3D Viewer · Windows 통합 제어 센터**
+[English](../README.md) · [사용 가이드](USER_GUIDE.md) · [문서 목차](README.md)
 
-게임 창의 밝기·색상과 마우스 움직임을 보정합니다. 녹화하거나 불러온 영상에서 3D 멀미 위험도를 분석하고, 저장된 결과를 모아 보정값을 맞출 수 있습니다.
+![데이터 탭에서 105도 데모를 열고 녹화와 자동맞춤을 진행하는 예시](media/quick-start.gif)
 
-[실행](#실행) · [통합보정](#통합보정) · [녹화](#녹화) · [자동맞춤](#자동맞춤) · [데이터](#데이터) · [문서](#문서)
+## 처음 실행
 
-```mermaid
-flowchart LR
-    capture["녹화 · 기존 영상"] --> analysis["로컬 분석"]
-    analysis --> report["분석 JSON"]
-    report --> fit["자동맞춤"]
-    classDef panel fill:#1b293f,stroke:#53708f,color:#dfebf9;
-    classDef accent fill:#4fe7c2,stroke:#4fe7c2,color:#101b2d;
-    class capture,analysis,report panel;
-    class fit accent;
-    linkStyle default stroke:#53708f,stroke-width:2px;
-```
-
-## 실행
-
-Windows에 **.NET 8 x64 SDK**를 설치한 뒤 `src/Run-ControlCenter.cmd`를 엽니다. 배치 파일이 통합 제어 센터를 빌드하고 실행합니다. 첫 빌드에서 NuGet 패키지를 복원합니다.
+Windows에 **.NET 8 x64 SDK**를 설치하고 저장소 루트에서 실행하세요. 첫 실행에서 NuGet 패키지를 복원합니다.
 
 ```powershell
 .\src\Run-ControlCenter.cmd
 ```
 
-## 통합보정
+영상에서 수평 FOV도 추정하려면 **64비트 Python 3.10 이상**을 준비하고, 분류기 설치 스크립트를 한 번 실행한 뒤 앱을 다시 시작하세요. [설치 및 분류 원리](../src/fov-classifier/README.md)
 
-**대상 창**을 선택한 뒤 **전체 켜기**으로 보정을 켜거나 각 항목을 따로 조정합니다.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\src\fov-classifier\Install-FovClassifier.ps1
+```
 
-| 항목 | 조절할 수 있는 값 |
+## 게임 없이 따라 하기
+
+1. **데이터 → 테스트 프로그램 열기**에서 **FOV Demo - 105°**를 실행합니다.
+2. **대상 창**에서 데모를 선택하고 **녹화**에서 약 20초 녹화한 뒤 정지합니다.
+3. 분석이 끝나면 **자동맞춤**에서 새 보고서를 선택하고 적용합니다. **통합보정**에서 바뀐 값을 확인합니다.
+
+| 탭 | 주요 작업 |
 | --- | --- |
-| 화면 보정 | 밝기 보정 강도, 밝기 판정 기준, 색상 모드, 중앙 기준점 |
-| 마우스 보정 | 절대 속도 상한, 절대 감도, 부드러움 |
-| FOV 보정 | 중앙 확대·주변 압축, 선명도, 동적 비네트 |
+| **통합보정** | 화면 밝기·색상, 마우스, FOV 보정 |
+| **녹화** | 대상 창 MP4 녹화와 종료 후 자동 분석 |
+| **자동맞춤** | 보고서 적용, HEX 설정 공유 |
+| **데이터** | 기존 영상 분석, JSON 입출력, 105° 데모 실행 |
+| **Plus** | 설정 질문, 변경 제안 검토 및 적용 |
 
-## 녹화
-
-선택한 창을 MP4로 녹화합니다. 녹화를 정지하면 움직임, 회전, 흔들림, 밝기 변화 등을 분석해 위험도 타임라인을 보여줍니다. 영상 옆에는 입력 시각과 시간별 마우스 속도를 JSON으로 저장합니다.
-
-## 자동맞춤
-
-**분석 JSON 여러 개 추가**로 결과를 누적합니다. 같은 결과는 파일명이 달라도 한 번만 집계합니다. 밝기·색상·마우스 보정값을 맞추고, 신뢰할 만한 FOV 추정값이 있는 경우 중앙 확대 강도도 조절합니다. 현재 보정값은 HEX로 공유할 수 있습니다.
-
-## 데이터
-
-**기존 영상 분석**으로 영상을 처음 열면 결과 JSON을 자동 저장합니다. 같은 경로의 영상과 입력 기록, 분석 버전이 그대로면 저장된 결과를 불러옵니다. 이 탭에서 분석 JSON과 보정 설정을 직접 열고 저장할 수도 있습니다.
-
-| 파일 | 저장 위치 |
-| --- | --- |
-| 녹화 MP4, `.inputs.json`, `.mouse-speed.json` | 녹화할 때 선택한 폴더 |
-| 자동 저장 분석 JSON | `%LOCALAPPDATA%\MotionSicknessDetector\analysis\reports` |
-| 현재 보정 설정 | `%LOCALAPPDATA%\MotionSicknessDetector\settings\current.json` |
-
-## 문서
-
-| 주제 | 문서 |
-| --- | --- |
-| 시작하기 | [사용 설명서](USER_GUIDE.md) |
-| 통합 제어 센터 | [통합 UI와 모듈 연결](guides/CONTROL_CENTER.md) |
-| 보정 | [화면](guides/CALM_FILTER.md) · [마우스](guides/MOUSE_SMOOTHER.md) · [FOV](guides/FOV_CORRECTION.md) |
-| 녹화와 데이터 | [창 녹화기](guides/WINDOW_RECORDER.md) · [개인정보 저장](guides/PRIVACY_STORAGE.md) |
-| 설계 | [아키텍처](ARCHITECTURE.md) · [누적 자동맞춤 설계](AUTO_FIT_OPTIONS.md) · [Calm Filter 설계도](calmfilter_architecture.svg) |
-| FOV 개발 | [핸드오프](FOV_HANDOFF.md) · [시행착오 보고서](FOV_EXPERIMENT_REPORT.md) |
-| 명세 | [Calm Filter 명세서 PDF](Calm_Filter_Specification.pdf) |
-
-실행 프로젝트는 [`src/`](../src/)에 있고 테스트 영상은 루트의 [`test-videos/`](../test-videos/)에서 찾을 수 있습니다.
+[전체 사용법](USER_GUIDE.md) · [데이터 저장과 Plus 전송 범위](guides/PRIVACY_STORAGE.md)

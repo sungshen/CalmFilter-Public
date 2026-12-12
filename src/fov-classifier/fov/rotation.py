@@ -16,11 +16,19 @@ ESTIMATE_FEATURE_NAMES = (
 )
 
 
+@dataclass(frozen=True)
+class WarpEvidence:
+    gain: float
+    reverse_gain: float
+    angle_shift: float
+
+
 @dataclass
 class Estimate:
     degrees: float
     weight: float
     features: tuple[float, ...] = ()
+    warp_evidence: WarpEvidence | None = None
 
 
 def background_pair(pair, shape):
@@ -42,7 +50,7 @@ def background_pair(pair, shape):
     return source, target
 
 
-def fit(shape, pairs):
+def fit(shape, pairs, *, probe_warp=False):
     if len(pairs) < 3:
         return None
     height, width = shape
@@ -52,23 +60,7 @@ def fit(shape, pairs):
                 for source, _ in pairs]
 
     def evaluate(degrees):
-        focal = width / (2 * np.tan(np.deg2rad(degrees / 2)))
-        losses, residuals = [], []
-        for source, target in pairs:
-            a = rays(source, focal)
-            b = rays(target, focal)
-            u, _, vh = np.linalg.svd(a.T @ b)
-            u[:, -1] *= np.linalg.det(u @ vh)
-            projected = a @ (u @ vh)
-            if np.any(projected[:, 2] <= 1e-6):
-                losses.append(1000.)
-                residuals.append(None)
-                continue
-            error = projected[:, :2] * (focal / projected[:, 2:]) - target
-            distance = np.linalg.norm(error, axis=1)
-            losses.append(np.mean(np.minimum(distance, width * .012)))
-            residuals.append(error)
-        return np.array(losses), residuals
+        return rotation_errors(width, pairs, degrees)
 
     coarse = np.arange(30., 156., 3.)
     coarse_losses = np.array([evaluate(degrees)[0] for degrees in coarse])
@@ -113,7 +105,56 @@ def fit(shape, pairs):
         float(np.median(np.abs(accepted_angles - np.median(accepted_angles)))),
         float(np.median([quadratic_flow_ratio(*pairs[i], width) for i in accepted])),
     )
-    return Estimate(float(degrees), coverage / (1 + error), features)
+    warp_evidence = None
+    if probe_warp:
+        warp_evidence = probe_horizontal_warp(
+            width, [pairs[i] for i in accepted], weights[accepted], degrees)
+    return Estimate(float(degrees), coverage / (1 + error), features, warp_evidence)
+
+
+def rotation_errors(width, pairs, degrees):
+    focal = width / (2 * np.tan(np.deg2rad(degrees / 2)))
+    losses, residuals = [], []
+    for source, target in pairs:
+        a = rays(source, focal)
+        b = rays(target, focal)
+        u, _, vh = np.linalg.svd(a.T @ b)
+        u[:, -1] *= np.linalg.det(u @ vh)
+        projected = a @ (u @ vh)
+        if np.any(projected[:, 2] <= 1e-6):
+            losses.append(1000.)
+            residuals.append(None)
+            continue
+        error = projected[:, :2] * (focal / projected[:, 2:]) - target
+        distance = np.linalg.norm(error, axis=1)
+        losses.append(np.mean(np.minimum(distance, width * .012)))
+        residuals.append(error)
+    return np.array(losses), residuals
+
+
+def probe_horizontal_warp(width, pairs, weights, degrees):
+    """Compare signed horizontal cubic dewarping on the same accepted tracks."""
+    candidates = np.unique(np.clip(degrees + np.arange(-16., 17., 2.), 35., 148.))
+
+    def dewarp(points, amount):
+        corrected = points.copy()
+        x = 2 * points[:, 0] / width
+        corrected[:, 0] *= 1 - amount + amount * x * x
+        return corrected
+
+    def best_fit(amount):
+        trial_pairs = [(dewarp(source, amount), dewarp(target, amount)) for source, target in pairs] if amount else pairs
+        return min((float(np.average(rotation_errors(width, trial_pairs, angle)[0], weights=weights)), angle)
+                   for angle in candidates)
+
+    original_loss, original_angle = best_fit(0.)
+    forward_loss, forward_angle = best_fit(.04)
+    reverse_loss, _ = best_fit(-.04)
+    if original_loss <= 1e-9:
+        return None
+    return WarpEvidence(1 - forward_loss / original_loss, 1 - reverse_loss / original_loss,
+                        float(forward_angle - original_angle))
+
 
 
 def rays(points, focal):

@@ -1,0 +1,146 @@
+\subsection{Real-Time Correction Algorithms}
+\subsubsection{Display overlay}
+\texttt{ScreenColorAnalyzer} captures the target with \texttt{PrintWindow}, resizes to 96 pixels wide, and samples the central area. The Rec.~601 luma formula is $0.299R+0.587G+0.114B$. The average discards both 5\% tails. Dominant color is estimated from quantized RGB buckets after excluding nearly gray and extreme-luma pixels. The overlay follows the target and transitions tint and opacity over time. The recorder shares luma and trimming code and uses OpenCV for its resize.
+
+\subsubsection{Mouse response}
+\texttt{MouseSmootherEngine} replenishes a movement budget from elapsed time and the configured counts/s limit. With zero smoothing and negligible queued movement, the desired length is limited by both sensitivity and available allowance. The engine emits the difference between desired and physical movement. The queued path compensates the physical event and queues a sensitivity-scaled displacement. A nominal 240~Hz output loop releases integer steps within budget. OS scheduling, game input polling and pending motion affect latency, so the nominal tick period does not specify a hard bound. When smoothing is enabled, its output speed approaches the cap exponentially with a configured time constant of about 20--200~ms.
+
+\subsubsection{Warp and vignette}
+For each normalized output coordinate $x\in[-1,1]$, the inverse warp samples at
+\begin{equation}
+x_s=x(1-a+ax^2),
+\end{equation}
+where $a$ is computed from the setting offset from 50. This keeps both edges fixed and gives local center magnification $1/(1-a)$. Windows Graphics Capture and Direct3D~11 support GPU rendering with optional sharpening. The CPU fallback uses bilinear sampling and caps the long edge at 1920 pixels. Warp changes the displayed projection without changing the game camera. The video estimator measures the horizontal FOV represented by input footage.
+
+For the vignette, normalized mouse speed is clamped to $[0,1]$ and an enabled movement key can add $0.4$ subject to that cap. The smoothstep $m^2(3-2m)$ interpolates from resting to maximum restriction. Exponential attack and release have time constants of $0.12$~s and $0.55$~s.
+
+\subsubsection{Shake stabilization}
+\texttt{FrameStabilizer} tracks corners in two side bands and fits a partial affine transform with RANSAC, checking agreement between sides. It subtracts a smoothed camera velocity, caps and decays residual shifts and roll, and reduces correction for fast visual or mouse motion. The live GPU demo uses an inset of about 1.8\% per edge. The offline comparison feeds original and stabilized frames into the same risk calculation and reports mean risk and P95 shake.
+
+\subsection{Recording and Risk Timeline}
+ScreenRecorderLib records the selected window as H.264 MP4 with a 30~fps encoder setting. Companion JSON files store mouse event times and speed. The speed sampler divides the sum of movement magnitudes by the 40~ms bucket duration. Raw Input uses counts/s and the cursor-coordinate fallback uses px/s.
+
+\subsubsection{Why pyramidal Lucas--Kanade}
+Lucas--Kanade \cite{lk} linearizes brightness constancy for displacement $(u,v)$ as $I_xu+I_yv=-I_t$. Solving these constraints across a patch estimates motion by least squares. Corners supply gradients in both directions. Coarse-to-fine pyramids recover larger displacements before refining them. Sparse tracks provide the correspondences required by the later fits with bounded tracking work.
+
+\subsubsection{Motion and scoring}
+The risk path samples around 10~fps at width up to 480 pixels and tracks at most 250 corners. Following rejection of failed tracks and displacements above 30\% along either axis, RANSAC fits a partial affine transform for translation and in-plane rotation. A failed fit uses median translation and zero rotation. Translation is normalized by frame diagonal and time. Shake is derived from successive displacement changes and brightness change from the central trimmed luma.
+
+For a normalized signal $x$, the response is linear through $0.5$ and then compresses higher values:
+\begin{equation}
+c(x)=
+\begin{cases}
+\max(0,x), & x\leq 0.5, \\
+\min(1,0.5+\tfrac12\ln(1+2(x-0.5))), & x>0.5.
+\end{cases}
+\end{equation}
+The baseline score is
+\begin{equation}
+\begin{aligned}
+R_0=100\big[&
+0.36c(m/25)+0.32c(r/55)\\
+&+0.22c(s/80)+0.10c(b/55)\big],
+\end{aligned}
+\end{equation}
+where $m,r,s,b$ denote movement, rotation rate, shake, and brightness-change rate. Later passes use freezes of at least 180~ms adjacent to motion, input events with qualifying motion within 800~ms, and repeated activity over the preceding two seconds. If multiple inputs share a response sample, the largest associated delay contributes once. The four coefficients are engineering heuristics that prioritize visual motion and shake. They are not learned from symptom scores. If $C$ is mean per-pixel stimulation on the 0--100 scale, the color pass adds $0.65(100-R)c(C/100)$ to the score $R$ after the other adjustments. Pixel stimulation is the larger of bounded RGB channel range and highlight luma. Since the analyzer measures the recorded pixels, a lower-stimulation filter can affect this term when its overlay is captured. Default target capture may omit the overlay. A reduction in this term alone does not establish a decrease in total risk or in symptoms. A risk interval requires a score of at least 55 for at least 0.35~s. This timeline expresses a software heuristic.
+
+\subsection{Horizontal Field-of-View Estimation}
+The helper detects the active image region and samples coarse motion at 2~fps and at most 240 pixels high. It ranks 1--3~s windows by horizontal motion and track spread and retains at most six. The fine pass tracks grid-distributed points at 5~fps and retries at 10~fps when fitting fails with sufficient track loss. Forward/backward consistency, optional masks, RANSAC homography inliers, and coverage checks select useful matches. The transmitted data contain timestamps and images. Movement screening operates on image geometry.
+
+For active-image width $w$ and trial angle $\theta$, the focal length in pixels is
+\begin{equation}
+f=\frac{w}{2\tan(\theta/2)}.
+\end{equation}
+A centered pixel defines a unit ray in direction $(x/f,y/f,1)$ under fixed perspective projection with square pixels. Each frame pair has its own 3D rotation fitted by SVD with a determinant correction. All pairs within the window share the trial focal length. The search proceeds on a $3^\circ$ grid and refines locally at $0.25^\circ$ resolution using coverage-weighted clipped reprojection error. For pair $j$ and point $i$, let $r_{ji}$ be the source unit ray and $p'_{ji}$ the observed destination pixel. With $R_j$ fitted by SVD and $\Pi_f$ denoting perspective reprojection, the searched objective is
+\begin{equation}
+\arg\min_{\theta}\sum_j w_j \frac{1}{n_j}
+\sum_i \min\!\left(
+d_{ji}(\theta),\ 0.012w
+\right).
+\end{equation}
+Here $d_{ji}(\theta)=\|\Pi_{f(\theta)}(R_jr_{ji})-p'_{ji}\|_2$, $w_j$ is image coverage and $w$ is the active-image width. The fit checks local loss sharpness, spatial residual bias, and agreement among the pairs.
+
+The strongest default $\pm4^\circ$ mode must represent at least 65\% of segment weight. Its weighted median determines angle. The JSON stores the angle, category, model version, and geometric confidence. Confidence summarizes fit quality and support and has no probability calibration. Boundaries at 65, 80, 95, and 110 degrees split the five labels. When rotation evidence is insufficient, the risk analysis still returns a report.
+
+\subsection{Optional Gaussian-Process Calibration}
+The optional GP learns $y_i=\theta_i^{\rm reference}-\theta_i^{\rm geometry}$. Features include the baseline angle, mode support, coverage, track count, reprojection error, pair-angle consistency, and flow curvature. Standardized features use a radial basis function kernel \cite{gp}.
+\begin{align}
+k(x,z)&=\sigma_f^2\exp(-\|x-z\|^2/(2\ell^2)),\\
+C&=K+\sigma_n^2I,\\
+\widehat{y}_*&=k_*^{\top}C^{-1}y.
+\end{align}
+Here $K$ is the training covariance and $k_*$ relates a new clip to the training clips. Cholesky solves the systems. Predictive variance is $\sigma_f^2-k_*^{\top}C^{-1}k_*+\sigma_n^2$. Length scale and noise are chosen by marginal likelihood over grid candidates.
+
+Geometry remains the default. The optional selective model trains only on clips labeled with horizontal cubic warp. It requires at least two training scenes or games, each with a median geometric underestimate greater than $1^\circ$. Labels and reference angles are used during training and evaluation.
+
+At inference, the classifier first obtains a geometric estimate. On the accepted tracks it compares the unmodified fit with horizontal dewarping in opposite directions. With $x$ normalized to $[-1,1]$, each candidate maps the horizontal coordinate to $x(1-a+ax^2)$ and leaves the vertical coordinate unchanged. The probe uses $a=0$, $+0.04$ and $-0.04$. For each candidate it searches nearby FOV values and computes the minimum coverage-weighted reprojection loss $L_a$. Let $g_a=1-L_a/L_0$ and let $\Delta\theta_+$ be the best-fit angle shift for positive dewarping. A zero-loss or unavailable baseline supplies no warp evidence.
+
+The selective model requires $g_+\geq 0.08$, $g_+-g_-\geq 0.08$ and $\Delta\theta_+\geq 2^\circ$. The GP residual $\widehat{y}_*$ must be positive, exceed twice its predictive standard deviation $\sigma$, and agree with $\Delta\theta_+$ within $5^\circ$. The existing bounds also require finite uncertainty at most $5^\circ$, residual magnitude at most $15^\circ$ and an adjusted angle in $[35^\circ,148^\circ]$. A failed check keeps the geometric angle and label. If geometric fitting declines to estimate FOV, the GP also abstains. Geometric confidence and GP predictive uncertainty remain separate fields.
+
+\subsection{Video-to-Settings Integration}
+A cache key represents the video path and source/sidecar metadata, analysis and model versions, Python executable, classifier modules, configuration, and GP model state. The app reuses matching readable reports. Cache reference cleanup leaves saved analysis JSON files available.
+
+The user explicitly applies one saved report or adds multiple JSON files. The host groups reports by source path, duration, mouse unit and sample data. Each new eligible report contributes $(\bar{R}-50)/50$, where $\bar{R}$ is its mean risk. Positive contributions strengthen available corrections and negative contributions relax them. A report at 50 adds zero. Each adjustment uses the current setting and clamps the result to its supported range.
+
+Luma percentiles guide brightness strength and threshold. Median RGB ratios guide color mode, and reports with a color-stimulation signal can change the color-stimulation reduction setting. The live filter applies this setting through a neutral-gray overlay whose maximum requested blend is 85\%. Mouse adjustments require at least five active samples per report. Different mouse-speed units cannot share a fit. An eligible FOV estimate requires confidence of at least 0.55, and GP results also require uncertainty of at most $5^\circ$. New reports without the relevant signal leave that correction unchanged. Applying reports preserves existing enable states. The user can undo a change during the session.
+
+\subsection{Local CLI and Optional AI Chat}
+A console client sends concrete commands and arguments to the running host through a current-user named pipe. The host dispatches the request on the WinForms thread. CLI actions include target selection, correction adjustment, recording and analysis, settings history, and opening or restoring the emergency curtain. The curtain fades to black over the target display and provides an English restore action. It leaves the target process running.
+
+Optional AI Chat reads an API key from the environment and calls the OpenAI Responses API. The request includes the current CLI reference and correction settings. The model returns a structured proposal. The interface shows the command and arguments as JSON and lets the user save that JSON. After explicit approval, Control Center calls the same validated in-process command handler used by the CLI. The saved JSON is an inspectable proposal artifact. The app uses the pending proposal when Apply Proposal is clicked. Available proposals configure or toggle display, mouse and FOV corrections. A changed target or correction state invalidates a pending proposal.
+
+\subsection{Testing}
+\label{sec:test}
+The source reviewed for this revision~\cite{projectsource} is \texttt{origin/master} at \texttt{d25e8d1}. Its \path{src/} tree matches \texttt{10cdc90}, including the AI proposal and selective GP commits. Source checks established the runtime wiring. Table~\ref{tab:verified-results} separates rerun tests, historical measurements and open checks.
+
+\begin{table*}[t]
+\centering\small
+\caption{Verification Results and Remaining Coverage}
+\label{tab:verified-results}
+\begin{tabularx}{\textwidth}{@{}p{.19\textwidth}p{.21\textwidth}X@{}}
+\toprule
+Check & Evidence & Result \\
+\midrule
+Current Python classifier & 19 unit tests rerun on the reviewed source & All passed. Tests cover category boundaries, synthetic rotation fitting, binary frame-stream handling, GP persistence and application, and retaining geometry when the GP gate rejects evidence. \\
+Current geometric fitting & Synthetic correspondence test & The $87^\circ$ fixture meets the $0.25^\circ$ tolerance. A no-motion fixture yields no fit. \\
+Current video entry point & Repository MP4 \texttt{2026-11-15 21:33:18} (timestamp) & The Python plugin returns \texttt{insufficient} for usable rotation. This is a video abstention result. \\
+Historical C++ reference & Two synthetic rendered clips & $72^\circ \rightarrow 71.92^\circ$ and $108^\circ \rightarrow 107.80^\circ$, with mean absolute error $0.14^\circ$. The old prototype is absent from current runtime source. \\
+Historical Windows overlay & Separate-process test window & Received clicks and both scroll directions after the layered-window change. Its vertical scroll position changed by 120 pixels. \\
+Minecraft pilot & Three clips in one world & Menu labels $45^\circ$, $70^\circ$, $95^\circ$. Feature distributions overlap and pilot regression reverses the last two. Menu labels are not independently measured HFOV. \\
+Windows features & Source inspection and supplied use-case screenshots & CLI dispatch, undo/redo state, curtain, Auto-fit decisions, and capture modes are implemented. Full Windows acceptance on the current commit remains open. \\
+Optional OpenAI flow & Source inspection & The schema and validation limit proposals to correction commands. Explicit approval and staleness checks precede dispatch. Live API and microphone tests remain open. \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+Run the classifier tests from \path{src/fov-classifier} after installing its Python dependencies.
+\begin{lstlisting}[caption={Run the classifier suite}]
+python -m unittest discover -s tests -v
+\end{lstlisting}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{ui/minecraft-motion-distributions.png}
+\caption{Repository Minecraft pilot: edge-to-center horizontal flow ratios for three game-menu FOV settings.}
+\label{fig:minecraft-pilot}
+\end{figure}
+
+\subsubsection{CPU and GPU path comparison}
+\begin{table}[t]
+\centering\small
+\caption{Historical FOV Warp Performance Evidence}
+\label{tab:warp-perf}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{.24\linewidth}>{\raggedright\arraybackslash}p{.22\linewidth}X@{}}
+\toprule
+Path/build & Time & Recorded scope \\
+\midrule
+CPU Debug & $\sim$82 ms & One 1080p transform and sharpening pass. \\
+CPU Release & $\sim$8 ms & Optimized 1080p transform and sharpening pass. \\
+GPU WGC/D3D11 & Unmeasured & Capture, warp, sharpening and presentation moved to GPU. CPU fallback is available. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+The two CPU times in Table~\ref{tab:warp-perf} are from \path{doc/FOV_EXPERIMENT_REPORT.md}~\cite{projecttiming} and exclude capture and display. The change also combined a build-mode switch and CPU-path optimization. The 16~ms scheduling interval is a target interval, separate from delivered frame rate. A controlled comparison still needs FPS, frame-time percentiles, CPU load and input-to-display latency on the same system, scene and resolution.
+
+\subsubsection{GP calibration scope}
+The geometry tests establish the synthetic fixture's camera angle under the modeled conditions. The selective GP training and inference tests cover a known distortion family and rejection cases. Qualifying training examples should contain reproducible horizontal cubic distortion and known reference angles. Wobble, blur, translation and unrelated distortion are separate evaluation conditions. Increasing arbitrary noise in training provides no evidence that a model can learn a predictable FOV residual. The checked-in source does not bundle a fitted model or a multi-condition performance record. This report therefore documents the selection logic and verified behavior without claiming a real-game MAE improvement from GP.

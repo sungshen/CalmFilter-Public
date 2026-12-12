@@ -20,20 +20,21 @@ public sealed partial class MainForm : Form
     private readonly Label targetMessage = new() { AutoSize = true, ForeColor = TextMuted, Font = new Font(UiFont, 9.5F) };
     private readonly Button refreshButton = new() { Text = "↻", Width = 34, Height = 32, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
     private readonly Button correctionToggle = new() { Text = "전체 켜기", Width = 146, Height = 32, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Enabled = false, UseVisualStyleBackColor = false, AccessibleName = "모든 보정 켜기", TextAlign = ContentAlignment.MiddleCenter, Margin = Padding.Empty, Padding = Padding.Empty };
-    private readonly Button[] tabs = new Button[4];
+    private readonly Button[] tabs = new Button[5];
     private readonly Panel drawer = new() { Dock = DockStyle.Fill, BackColor = TransparentSurface, Visible = false, Margin = Padding.Empty };
-    private readonly Form drawerPopup = new() { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, BackColor = TransparentSurface, TransparencyKey = TransparentSurface, TopMost = true };
-    private readonly Panel[] pages = new Panel[4];
-    private readonly FlowLayoutPanel correctionContent = new() { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.Transparent };
+    private readonly SettingsDrawer drawerPopup = new() { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, BackColor = TransparentSurface, TransparencyKey = TransparentSurface, TopMost = true };
+    private readonly Panel[] pages = new Panel[5];
+    private readonly FlowLayoutPanel correctionContent = CreatePageContent();
     private readonly List<AccordionSection> integratedSections = new();
-    private readonly FovCorrection.FovView fov = new() { Dock = DockStyle.Fill };
-    private readonly Panel recordingPage = new() { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(14), Visible = false };
-    private readonly Panel dataPage = new() { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(14), Visible = false };
+    private readonly FovCorrection.FovView fov = new(useExternalMouseInput: true) { Dock = DockStyle.Fill };
+    private readonly Panel recordingPage = new() { Dock = DockStyle.Fill, BackColor = Color.Transparent, Visible = false };
+    private readonly Panel dataPage = new() { Dock = DockStyle.Fill, BackColor = Color.Transparent, Visible = false };
     private readonly Panel backendHost = new() { Visible = true, Size = new Size(1, 1), Location = new Point(-2, -2) };
     private readonly WindowRecorder.MainForm recorder = new() { IntegratedMode = true };
     private readonly CalmFilter.MainForm calm = new() { IntegratedMode = true };
     private readonly MouseSmootherWindows.MainForm mouse = new() { IntegratedMode = true };
     private readonly TrackBar brightnessStrength = new() { Minimum = 0, Maximum = 100, Value = 55, TickFrequency = 100, TickStyle = TickStyle.BottomRight, Width = 230, Height = 45, BackColor = Card };
+    private readonly TrackBar colorStrength = new() { Minimum = 0, Maximum = 100, TickFrequency = 100, TickStyle = TickStyle.BottomRight, Width = 230, Height = 45, BackColor = Card };
     private readonly NumericUpDown darkThreshold = new() { Minimum = CorrectionSettings.MinBrightness, Maximum = CorrectionSettings.MaxBrightness, Value = 75, Width = 82, Font = BodyFont, BackColor = MainPanelSurface, ForeColor = TextMain, BorderStyle = BorderStyle.FixedSingle, TextAlign = HorizontalAlignment.Center };
     private readonly Button colorModeButton = new() { Width = 240, Height = 30, FlatStyle = FlatStyle.Flat, Font = BodyFont, BackColor = Card, ForeColor = TextMain, Text = "자동 균형", TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 28, 0), Cursor = Cursors.Hand, UseVisualStyleBackColor = false };
     private readonly ContextMenuStrip colorModeMenu = new() { BackColor = Card, ForeColor = TextMain, Font = BodyFont, ShowImageMargin = false };
@@ -46,12 +47,15 @@ public sealed partial class MainForm : Form
     private readonly TrackBar mouseSmoothing = new() { Minimum = 0, Maximum = 100, Value = 0, TickFrequency = 100, TickStyle = TickStyle.BottomRight, Width = 230, Height = 45, BackColor = Card };
     private readonly Button mouseToggleButton;
     private readonly CheckBox cursorCapture = new() { Text = "마우스 커서 포함", Checked = true, AutoSize = true, ForeColor = TextMain, BackColor = Color.Transparent };
+    private readonly CheckBox captureVisibleRegion = new() { Text = "보정이 보이는 화면 영역 녹화 (위치 고정)", AutoSize = true, ForeColor = TextMain, BackColor = Color.Transparent };
     private readonly Button recordStart = null!;
     private readonly Button recordPause = null!;
     private readonly Button recordStop = null!;
     private readonly Label recordStatus = new() { AutoSize = true, ForeColor = TextMuted };
     private readonly System.Windows.Forms.Timer stateTimer = new() { Interval = 400 };
     private readonly System.Windows.Forms.Timer drawerAnimationTimer = new() { Interval = 15 };
+    private readonly System.Windows.Forms.Timer dockAnimationTimer = new() { Interval = 15 };
+    private readonly Button dockButton = ChromeButton("−", "작업 표시줄로 최소화");
     private bool fillingTargets;
     private bool drawerOpen;
     private bool large;
@@ -121,11 +125,13 @@ public sealed partial class MainForm : Form
         backendHost.SendToBack();
         calm.RequireSharedWindow();
         mouse.RawMouseMoved += recorder.RecordRelativeMouseMove;
+        mouse.RawMouseMoved += fov.RecordRelativeMouseMove;
 
         colorCorrection = new(() => calm.IsFilterEnabled, calm.SetFilterEnabled);
         mouseCorrection = new(() => mouse.IsActive, mouse.SetCorrectionActive);
         fovCorrection = new(() => fov.IsEnabled, fov.SetEnabled);
         BindEvents();
+        BindSettingsHistory();
         InitializeDeveloperTools();
     }
 
@@ -133,15 +139,22 @@ public sealed partial class MainForm : Form
     {
         refreshButton.Click += (_, _) => RefreshTargets();
         correctionToggle.Click += (_, _) => ToggleAllCorrections();
-        targetPicker.SelectedIndexChanged += (_, _) => OnTargetSelected();
+        targetPicker.SelectedIndexChanged += (_, _) =>
+        {
+            if (fillingTargets) return;
+            OnTargetSelected();
+            RecordSettingsChange();
+        };
         colorModeButton.Click += (_, _) => colorModeMenu.Show(colorModeButton, new Point(0, colorModeButton.Height));
         brightnessStrength.ValueChanged += (_, _) => ApplyColorSettings();
+        colorStrength.ValueChanged += (_, _) => ApplyColorSettings();
         darkThreshold.ValueChanged += (_, _) => ApplyColorSettings();
         referencePoint.CheckedChanged += (_, _) => ApplyColorSettings();
         colorFilterButton.Click += (_, _) =>
         {
             colorCorrection.SetEnabled(!colorCorrection.IsEnabled);
             UpdateFilterButton();
+            RecordSettingsChange();
         };
         mouseSpeedSlider.ValueChanged += (_, _) =>
         {
@@ -159,11 +172,26 @@ public sealed partial class MainForm : Form
         {
             mouseCorrection.SetEnabled(!mouseCorrection.IsEnabled);
             UpdateMouseButton();
+            RecordSettingsChange();
         };
         UpdateFilterButton();
         UpdateMouseButton();
         drawerAnimationTimer.Tick += AnimateDrawerSections;
-        recordStart.Click += (_, _) => recorder.StartSelectedRecording();
+        dockAnimationTimer.Tick += (_, _) => AnimateDockSlide();
+        quickFilterTimer.Tick += (_, _) => PollQuickFilters();
+        Disposed += (_, _) =>
+        {
+            dockAnimationTimer.Dispose();
+            quickFilterTimer.Dispose();
+            quickFilterTrayIcon?.Dispose();
+            CloseQuickFilters(restoreFocus: false);
+        };
+        recordStart.Click += (_, _) =>
+        {
+            recorder.IncludeCursor = cursorCapture.Checked;
+            recorder.CaptureVisibleRegion = captureVisibleRegion.Checked;
+            recorder.StartSelectedRecording();
+        };
         recordPause.Click += (_, _) => recorder.ToggleRecordingPause();
         recordStop.Click += (_, _) => recorder.StopActiveRecording();
         stateTimer.Tick += (_, _) => RefreshStatus();
@@ -179,6 +207,7 @@ public sealed partial class MainForm : Form
             RefreshTargets();
             ApplyColorSettings();
             ApplyMouseSettings();
+            currentSettings = CaptureSettingsSnapshot();
         };
         Activated += (_, _) =>
         {
@@ -191,8 +220,22 @@ public sealed partial class MainForm : Form
         Resize += (_, _) =>
         {
             if (WindowState == FormWindowState.Minimized)
+            {
                 drawerPopup.Hide();
-            else if (drawerOpen && !drawerPopup.Visible)
+                dockAnimationTimer.Stop();
+                quickFilterChord.ResetProgress();
+                quickFilterTimer.Start();
+                SetQuickFilterTrayVisible(true);
+                return;
+            }
+            if (quickFilterTimer.Enabled)
+            {
+                quickFilterTimer.Stop();
+                SetQuickFilterTrayVisible(false);
+                CloseQuickFilters(restoreFocus: false);
+                RestorePreMinimizeLocation();
+            }
+            if (drawerOpen && !drawerPopup.Visible)
             {
                 PositionDrawerPopup();
                 drawerPopup.Show(this);
@@ -203,6 +246,9 @@ public sealed partial class MainForm : Form
             if (!recorder.ConfirmShutdown()) { e.Cancel = true; return; }
             stateTimer.Stop();
             drawerAnimationTimer.Stop();
+            dockAnimationTimer.Stop();
+            quickFilterTimer.Stop();
+            CloseQuickFilters(restoreFocus: false);
             drawerPopup.Close();
             SetAllCorrections(false);
         };
@@ -226,6 +272,7 @@ public sealed partial class MainForm : Form
                     colorModeIndex = selectedIndex;
                     colorModeButton.Text = colorModes[selectedIndex];
                     ApplyColorSettings();
+                    RecordSettingsChange();
                 };
                 colorModeMenu.Items.Add(item);
             }
@@ -262,6 +309,7 @@ public sealed partial class MainForm : Form
             fillingTargets = false;
         }
         OnTargetSelected();
+        RecordSettingsChange();
     }
 
     private void OnTargetSelected()
@@ -271,6 +319,8 @@ public sealed partial class MainForm : Form
         UpdateAutoFitTarget((targetPicker.SelectedItem as WindowChoice)?.Handle ?? IntPtr.Zero);
         if (targetPicker.SelectedItem is not WindowChoice selected)
         {
+            recorder.UseSharedWindow(IntPtr.Zero, string.Empty);
+            calm.ConfigureSharedWindow(IntPtr.Zero, string.Empty);
             mouse.UseSharedWindow(IntPtr.Zero, string.Empty);
             targetMessage.Text = "먼저 사용할 창을 선택하세요";
             SetFeatureTabsEnabled(false);
@@ -293,6 +343,7 @@ public sealed partial class MainForm : Form
     private void ToggleAllCorrections()
     {
         SetAllCorrections(!Corrections.Any(correction => correction.IsEnabled));
+        RecordSettingsChange();
     }
 
     private void SetAllCorrections(bool enabled)
@@ -334,7 +385,7 @@ public sealed partial class MainForm : Form
     private void ApplyColorSettings()
     {
         if (applyingCorrectionSettings) return;
-        calm.SetIntegratedOptions(brightnessStrength.Value, (int)darkThreshold.Value, colorModeIndex, referencePoint.Checked);
+        calm.SetIntegratedOptions(brightnessStrength.Value, (int)darkThreshold.Value, colorModeIndex, referencePoint.Checked, colorStrength.Value);
     }
 
     private void UpdateFilterButton() =>
@@ -365,7 +416,7 @@ public sealed partial class MainForm : Form
         recordPause.Enabled = recorder.IsRecording;
         recordStop.Enabled = recorder.IsRecording;
         recordPause.Text = recorder.IsPaused ? "계속" : "일시정지";
-        cursorCapture.Enabled = !recorder.IsRecording;
+        cursorCapture.Enabled = captureVisibleRegion.Enabled = !recorder.IsRecording;
         recorder.IncludeCursor = cursorCapture.Checked;
     }
 
@@ -382,15 +433,19 @@ public sealed partial class MainForm : Form
     {
         RunSettingsAction("폴더 열기", () =>
         {
-            for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            {
-                string path = Path.Combine(directory.FullName, "test-videos");
-                if (!Directory.Exists(path)) continue;
-                OpenFolder(path);
-                return;
-            }
-            MessageBox.Show(drawerPopup, "테스트 영상 폴더를 찾을 수 없습니다.", "폴더 열기", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (FindTestVideosFolder() is { } path) OpenFolder(path);
+            else MessageBox.Show(drawerPopup, "테스트 영상 폴더를 찾을 수 없습니다.", "폴더 열기", MessageBoxButtons.OK, MessageBoxIcon.Information);
         });
+    }
+
+    private static string? FindTestVideosFolder()
+    {
+        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            string path = Path.Combine(directory.FullName, "test-videos");
+            if (Directory.Exists(path)) return path;
+        }
+        return null;
     }
 
     private static void OpenFolder(string path)

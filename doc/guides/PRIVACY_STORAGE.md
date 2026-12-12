@@ -1,46 +1,21 @@
-# ■ 로컬 데이터 · PrivacyStorage
+# 데이터 저장과 개인정보
 
-[프로젝트 홈](../../README.md) · [사용 설명서](../USER_GUIDE.md) · [아키텍처](../ARCHITECTURE.md)
+[사용 가이드](../USER_GUIDE.md) · [녹화와 분석](WINDOW_RECORDER.md)
 
-로컬 저장, 녹화 동의와 보존 기간을 관리하는 별도 코드입니다. .NET 8 기본 라이브러리를 사용합니다.
+## 어디에 저장되나요?
 
-## 기능
-
-| 요구사항 | 구현 |
+| 데이터 | 위치 |
 | --- | --- |
-| FR-27 로컬 저장 | `LocalDataStore` — 프로필, 분석 결과, 마우스 속도 기록, 녹화를 `%LOCALAPPDATA%\MotionSicknessDetector`에만 저장 |
-| FR-28 동의 | `PrivacyManager.BeginRecording` — 동의가 없으면 묻고, 거부하면 `ConsentRequiredException` |
-| FR-28 확인·삭제 | `ViewAllData`, `ExportAllData`, `DeleteRecording`, `DeleteTestResult`, `DeleteMouseLogs`, `DeleteProfile`, `DeleteAllData` |
-| FR-28 자동 삭제 | `SetRetentionDays`(기본 7일), `PurgeExpiredRecordings`, `StartAutoPurge` |
-| 실시간 데이터 | `MouseSpeedLogger.Record` — 메모리 큐에만 넣고 백그라운드에서 0.5초마다 CSV에 기록 |
+| 녹화 MP4 | **녹화 시작** 때 선택한 경로 |
+| 입력 시간·마우스 속도 JSON | 녹화 MP4 옆의 `.inputs.json`, `.mouse-speed.json` |
+| 자동 저장된 분석 보고서 | `%LOCALAPPDATA%\MotionSicknessDetector\analysis\reports` |
+| 분석 캐시 | `%LOCALAPPDATA%\MotionSicknessDetector\analysis\cache` |
+| 현재 설정 JSON | `%LOCALAPPDATA%\MotionSicknessDetector\settings\current.json`에 **현재 설정 JSON 저장**으로 기록 |
 
-`index.json`은 이름 있는 뮤텍스로 보호되어 WindowRecorder와 CalmFilter가 동시에 실행되어도 안전합니다.
+**데이터 → 개인정보 데이터 폴더 열기**로 앱 데이터 디렉터리를 열 수 있습니다. 내보낸 파일이나 다른 위치에 녹화한 MP4는 해당 저장 위치에서 관리합니다.
 
-## 다른 앱에 추가하기
+## 어떤 데이터가 외부로 나가나요?
 
-현재 Windows 앱의 프로젝트 파일에는 이 소스가 연결되어 있지 않습니다. 앱에서 사용하려면 `.csproj`에 다음을 추가합니다.
+녹화, 영상 분석, FOV 추정, 자동맞춤은 로컬에서 처리됩니다. **Plus**에서 메시지를 보낼 때는 대화와 현재 보정 설정을 OpenAI에 전송합니다. Plus 요청에는 녹화 MP4나 분석 보고서 파일을 첨부하지 않습니다. [요청 payload](../../src/ControlCenter/OpenAiAssistant.cs)
 
-```xml
-<ItemGroup>
-  <Compile Include="..\PrivacyStorage\*.cs" Link="PrivacyStorage\%(Filename)%(Extension)" />
-</ItemGroup>
-```
-
-```csharp
-using MotionSickness.Privacy;
-
-var store = new LocalDataStore();
-var privacy = new PrivacyManager(store, message =>
-    MessageBox.Show(message, "녹화 동의", MessageBoxButtons.YesNo) == DialogResult.Yes);
-privacy.StartAutoPurge();
-Profile profile = store.GetOrCreateDefaultProfile("기본 사용자");
-
-// 예: CalmFilter의 마우스 훅에서
-var mouseLog = new MouseSpeedLogger(store, profile.Id).Start();
-mouseLog.RecordDelta(dx, dy, elapsedSeconds);   // 훅 안에서 호출해도 지연 없음
-mouseLog.Dispose();                             // 남은 기록 저장
-```
-
-## 소스
-
-[로컬 저장소](../../src/PrivacyStorage/LocalDataStore.cs) · [동의와 보존 기간](../../src/PrivacyStorage/PrivacyManager.cs) · [마우스 속도 로그](../../src/PrivacyStorage/MouseSpeedLogger.cs)
+`src/PrivacyStorage`의 동의·보존 API는 별도 코드입니다. 현재 통합 앱의 저장 동작은 위 표와 [분석 파일 코드](../../src/WindowRecorder/VideoAnalysisFile.cs)를 기준으로 확인할 수 있습니다.

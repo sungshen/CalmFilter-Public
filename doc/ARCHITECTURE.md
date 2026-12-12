@@ -1,328 +1,47 @@
-# ■ 앱 아키텍처
+# 아키텍처
 
-[프로젝트 홈](../README.md) · [사용 설명서](USER_GUIDE.md) · [명세서 PDF](Calm_Filter_Specification.pdf)
+[문서 목차](README.md) · [사용 가이드](USER_GUIDE.md) · [CSE406 보고서](report/Calm_Filter_CSE406.pdf)
 
-`ControlCenter`는 .NET 8 WinForms 통합 실행 앱입니다. 화면 보정, 마우스 보정, 녹화, FOV 보정 프로젝트를 빌드 시 참조합니다. 대상 창을 고르면 각 기능에 같은 창을 전달합니다. 녹화 이후에는 로컬 영상과 JSON으로 분석 결과를 교환합니다. [프로젝트 참조](../src/ControlCenter/ControlCenter.csproj) · [대상 창 연결](../src/ControlCenter/MainForm.cs#L269)
+## Windows 앱 구성
 
-## 실행 구조
+`ControlCenter`는 .NET 8 x64 WinForms 호스트입니다. 대상 창의 HWND를 공유하고 보정·녹화 컨트롤을 연결합니다. CLI는 이름 있는 파이프로 호스트에 명령을 보냅니다.
 
-`ControlCenter.exe`가 시작되면 `Program.Main → Application.Run(new MainForm())`으로 들어갑니다. `MainForm`은 세 프로젝트의 `MainForm` 클래스가 제공하는 `UserControl`을 `IntegratedMode`로 생성하고, 숨겨진 호스트 패널에 넣습니다. 화면에 보이는 통합 UI의 버튼과 슬라이더가 이 객체의 메서드를 직접 호출합니다. FOV는 통합보정 카드에 표시하는 `FovView`를 사용합니다. 세 프로젝트를 단독 실행하면 각 프로젝트의 `Program.cs`가 같은 컨트롤을 각자의 창에 띄웁니다. [통합 진입점](../src/ControlCenter/Program.cs) · [통합 컨트롤 생성](../src/ControlCenter/MainForm.cs#L34) · [호스트 연결](../src/ControlCenter/MainForm.cs#L119) · [단독 실행 예시](../src/WindowRecorder/Program.cs)
-
-```mermaid
-flowchart TB
-    start[ControlCenter.exe 시작] --> host[WinForms MainForm]
-    subgraph app ["같은 ControlCenter 프로세스"]
-        host --> color[CalmFilter UserControl]
-        host --> mouse[MouseSmootherWindows UserControl]
-        host --> record[WindowRecorder UserControl]
-        host --> fov["FovCorrection UserControl"]
-        mouse --> output[마우스 출력 스레드]
-        color --> capture[백그라운드 화면 캡처]
-        record --> analyze[백그라운드 영상 분석]
-    end
-    target["목록에서 고른 외부 창의 HWND"] --> host
-    mouse -->|공유 Raw Input| record
-    classDef panel fill:#1b293f,stroke:#53708f,color:#dfebf9;
-    classDef accent fill:#4fe7c2,stroke:#4fe7c2,color:#101b2d;
-    class start,color,mouse,record,fov,output,capture,analyze,target panel;
-    class host accent;
-    style app fill:#101b2d,stroke:#53708f,color:#dfebf9;
-    linkStyle default stroke:#53708f,stroke-width:2px;
-```
-
-대상 목록은 Win32 `EnumWindows`로 보이는 제목 있는 최상위 창을 모아서 만듭니다. 목록을 갱신할 때는 가능한 한 기존 `HWND`를 유지합니다. 새 창을 선택하면 통합 `MainForm`이 같은 핸들을 각 컨트롤에 전달합니다. UI 상태는 WinForms 타이머로 갱신합니다. FOV 설정에는 통합보정 섹션에 배치한 `FovView`를 사용합니다. [창 목록](../src/Shared/WindowCatalog.cs) · [기존 선택 유지](../src/Shared/WindowChoiceList.cs) · [이벤트와 대상 전달](../src/ControlCenter/MainForm.cs#L133)
-
-## 이 프로젝트에서 C#을 선택할 이유
-
-현재 코드에서 확인되는 가장 큰 이유는 **독립 실행 가능한 세 기능을 WinForms 통합 UI에 재사용하면서, 필요한 Windows 네이티브 기능까지 같은 앱에서 호출할 수 있다는 점**입니다. 아래 판단은 현재 구현을 근거로 한 기술적 평가입니다. [통합 프로젝트의 참조](../src/ControlCenter/ControlCenter.csproj#L17) · [WinForms 개요](https://learn.microsoft.com/en-us/dotnet/desktop/winforms/overview/)
-
-| 이 프로젝트의 요구 | C#과 .NET으로 구현한 방식 |
+| 프로젝트 | 역할 |
 | --- | --- |
-| 기능을 따로 개발하고 단독 실행 | `CalmFilter`, `MouseSmootherWindows`, `WindowRecorder`가 각각 `.csproj`와 실행 진입점을 가집니다. 통합 앱은 `ProjectReference`로 세 프로젝트를 빌드에 연결합니다. 창 목록, 밝기 계산, Raw Input처럼 함께 쓰는 코드는 필요한 프로젝트가 `Shared`에서 소스로 가져옵니다. [통합 참조](../src/ControlCenter/ControlCenter.csproj#L17) · [공유 소스 연결](../src/WindowRecorder/WindowRecorder.csproj#L17) |
-| 통합 UI와 단독 UI에서 같은 기능 실행 | 세 프로젝트의 `UserControl`을 각자의 단독 `Form`에 올리거나 `ControlCenter`가 같은 클래스의 인스턴스를 호스트에 넣습니다. WinForms의 버튼, 이벤트, 타이머, 파일 선택 창을 같은 방식으로 사용합니다. 통합 앱은 메서드 호출과 이벤트로 대상 변경·설정 적용·입력을 전달합니다. [단독 실행의 컨트롤 배치](../src/WindowRecorder/Program.cs) · [통합 호스트](../src/ControlCenter/MainForm.cs#L119) · [WinForms 개요](https://learn.microsoft.com/en-us/dotnet/desktop/winforms/overview/) |
-| 창 탐색, 화면 캡처, 물리 입력 처리 | `DllImport`를 통한 **P/Invoke**로 Windows 네이티브 DLL을 호출합니다. 예를 들어 화면 보정은 `PrintWindow`, 마우스 보정은 Raw Input과 `SendInput`을 사용합니다. C#의 이벤트와 상태 관리 코드가 이 호출을 조율합니다. [캡처 호출 선언](../src/CalmFilter/NativeMethods.cs) · [입력 호출 선언](../src/MouseSmootherWindows/NativeMethods.cs) · [P/Invoke](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke) |
-| 기존 녹화와 영상 라이브러리 활용 | `WindowRecorder`는 ScreenRecorderLib로 대상 창을 녹화하고, OpenCvSharp로 네이티브 OpenCV의 프레임 읽기와 특징점 추적을 사용합니다. C#은 UI, 작업 실행, 점수 계산, 보고서와 캐시 저장을 연결합니다. [패키지 참조](../src/WindowRecorder/WindowRecorder.csproj#L22) · [OpenCvSharp 네이티브 바인딩](https://github.com/shimat/opencvsharp/blob/main/packaging/nuget/README.runtime.md) |
+| [ControlCenter](../src/ControlCenter) | 탭·접이식 UI, 대상 창, 자동맞춤, Plus, 보고서·설정 입출력 |
+| [CalmFilter](../src/CalmFilter) | 화면 밝기·색상 분석과 보정 오버레이 |
+| [MouseSmootherWindows](../src/MouseSmootherWindows) | Raw Input 기반 마우스 감도·속도 상한·스무딩 |
+| [FovCorrection](../src/FovCorrection) | 화면 좌표 워프, 동적 비네트, 안정화 데모 |
+| [WindowRecorder](../src/WindowRecorder) | 창 녹화, 입력 기록, OpenCV 영상 분석, 캐시 |
+| [fov-classifier](../src/fov-classifier) | 영상 특징점 기반 HFOV 추정, 선택형 GP 잔차 보정 |
+| [ControlCenterCli](../src/ControlCenterCli) | 실행 중인 Control Center 제어 |
 
-### 네임스페이스, 빌드 경계, 프로세스 경계
+### 실시간 보정
 
-| 구분 | 이 저장소에서 하는 역할 |
-| --- | --- |
-| 디렉터리 | `src/` 아래에 기능별 C# 프로젝트를 배치합니다. `src/Shared/`는 여러 프로젝트에서 사용하는 공통 소스를 보관합니다. |
-| 네임스페이스 | `CalmFilter.MainForm`과 `WindowRecorder.MainForm`처럼 같은 클래스명을 구분합니다. C#과 C++ 모두 네임스페이스로 이름 범위를 구성할 수 있습니다. [세 컨트롤을 구분하는 코드](../src/ControlCenter/MainForm.cs#L35) · [C++ 네임스페이스](https://learn.microsoft.com/en-us/cpp/cpp/namespaces-cpp) |
-| 프로젝트와 어셈블리 | `.csproj`가 어떤 소스를 컴파일하고 어떤 결과물을 참조하는지 정합니다. 통합 앱이 세 기능을 빌드 결과물로 참조하고, 각 프로젝트의 진입점은 단독 실행을 제공합니다. [프로젝트 참조](../src/ControlCenter/ControlCenter.csproj#L17) · [단독 실행 진입점](../src/WindowRecorder/Program.cs) |
-| 프로세스 | 통합 실행에서 각 컨트롤은 `ControlCenter.exe`의 프로세스에 함께 있습니다. 직접 호출과 이벤트 공유가 간단해지는 대신, 프로세스 수준의 장애 격리는 없습니다. 개별 실행 파일을 실행하면 각자의 프로세스에서 동작합니다. |
-
-이 프로젝트에 쓰인 일반적인 .NET 빌드에서는 C#이 중간 언어(CIL)와 메타데이터로 컴파일되고 런타임의 JIT가 기계어로 변환합니다. **네이티브 OpenCV와 그 바인딩**은 이 앱이 C++ 코드와 연결되는 대표적인 지점입니다. Windows 앱 UI는 **WinForms**에서 가져옵니다. C++로도 Win32 창과 메시지 루프를 구현할 수 있습니다. 이 저장소에서 C#을 선택할 구체적인 이점은 **WinForms 컨트롤과 .NET 라이브러리를 단독·통합 실행에서 함께 재사용할 수 있다는 점**입니다. [관리 코드 실행 과정](https://learn.microsoft.com/en-us/dotnet/standard/managed-execution-process) · [C++ Win32 창 예제](https://learn.microsoft.com/en-us/windows/win32/learnwin32/creating-a-window)
-
-WinForms와 Win32 호출, `win-x64` 패키지 조합은 Windows x64를 배포 대상으로 삼습니다. [Windows 타깃과 배포 설정](../src/ControlCenter/ControlCenter.csproj#L3)
-
-## 실행 파일과 데이터가 저장되는 위치
-
-**원본 녹화 영상은 Windows의 `동영상` 폴더에서 시작하는 저장 창에서 사용자가 지정한 경로에 저장됩니다.** 예를 들어 기본 이름으로 저장하면 `동영상\녹화_2026-11-20_14-30-00.mp4`가 됩니다. 녹화와 관련된 입력 JSON 2개는 실제로 저장한 MP4 옆에 붙습니다. 분석 결과와 캐시 참조는 `%LOCALAPPDATA%\MotionSicknessDetector\analysis` 아래의 서로 다른 폴더에 저장됩니다. [영상 저장 위치](../src/WindowRecorder/MainForm.cs#L178) · [입력 기록 경로](../src/WindowRecorder/RecordingSidecars.cs#L19) · [결과 폴더](../src/WindowRecorder/VideoAnalysisFile.cs#L17) · [캐시 폴더](../src/WindowRecorder/VideoAnalysisCache.cs#L15)
-
-| 데이터 | 기본 위치와 파일명 | 경로를 결정하는 곳 |
-| --- | --- | --- |
-| 원본 창 녹화 | Windows 동영상 폴더(`MyVideos`), `녹화_yyyy-MM-dd_HH-mm-ss.mp4` | 녹화 시작 시 저장 창에서 확정. Windows에서 동영상 폴더를 옮겼다면 그 위치 사용 |
-| 마우스 입력 시각·속력 | `<영상의 전체 경로>.inputs.json`, `.mouse-speed.json` | MP4가 `D:\녹화\게임.mp4`면 `D:\녹화\게임.mp4.inputs.json`과 같은 식으로 생성 |
-| 자동 저장 분석 결과 | `%LOCALAPPDATA%\MotionSicknessDetector\analysis\reports\<영상 이름>.<변경 확인 키 앞 16자리>.analysis.json` | 영상과 입력 기록의 상태에 맞춰 앱이 이름 생성. 같은 상태의 유효한 결과는 재사용 |
-| 수동 내보내기 분석 결과 | 같은 `reports` 폴더에 `<영상 이름>.analysis.json` 제안 | 내보낼 위치와 파일명은 사용자가 지정 |
-| 분석 캐시 | `%LOCALAPPDATA%\MotionSicknessDetector\analysis\cache\<경로 해시 64자리>.analysis.json` | 결과 파일 이름·절대 경로와 변경 확인 키를 기록. 최대 100개 참조 |
-| 통합 보정 설정 | `%LOCALAPPDATA%\MotionSicknessDetector\settings\current.json` | 데이터 탭에서 수동 저장. 불러올 때 이 파일을 먼저 확인 |
-| 단독 CalmFilter 설정 | `%LOCALAPPDATA%\CalmFilter\settings.json` | 단독 화면 보정 화면에서 저장하고 시작할 때 읽음 |
-| FOV 보정 설정 | `%LOCALAPPDATA%\MotionSicknessDetector\fov-settings.json` | FOV 화면에서 조정할 때 저장 |
-| 빌드 산출물 | 배치 파일로 실행하는 빌드는 `src\ControlCenter\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\ControlCenter.exe` | 빌드 설정과 배포 경로에 따라 달라짐 |
-| 저장소 제공 샘플 | `<저장소>\test-videos\` | 데이터 탭의 테스트 영상 폴더 버튼은 실행 위치의 상위 폴더에서 이 디렉터리 검색 |
-
-[수동 결과 저장](../src/WindowRecorder/MainForm.cs#L358) · [통합 설정 경로](../src/ControlCenter/MainForm.Settings.cs#L7) · [단독 설정 경로](../src/CalmFilter/MainForm.cs#L322) · [테스트 영상 폴더](../src/ControlCenter/MainForm.cs#L383)
-
-```text
-<사용자가 선택한 녹화 폴더>/
-├── 게임.mp4
-├── 게임.mp4.inputs.json
-└── 게임.mp4.mouse-speed.json
-
-%LOCALAPPDATA%/MotionSicknessDetector/
-├── fov-settings.json
-├── analysis/
-│   ├── reports/                        자동맞춤 목록에 읽히는 분석 결과
-│   │   ├── 게임.<키 16자리>.analysis.json
-│   │   └── 게임.analysis.json          수동 저장 이름 예시
-│   └── cache/                          영상 다시 열 때 사용하는 참조
-│       └── <경로 해시>.analysis.json
-└── settings/
-    └── current.json
-```
-
-## 저장소 디렉터리 구조
-
-```text
-3dviwer/
-├── README.md                        프로젝트 소개와 문서 링크
-├── src/
-│   ├── Run-ControlCenter.cmd         Windows 빌드 및 실행
-│   ├── ControlCenter/               통합 앱과 모듈 로더
-│   ├── CalmFilter/                  실시간 화면 보정
-│   ├── MouseSmootherWindows/         실시간 마우스 보정
-│   ├── FovCorrection/               동적 시야 제한 모듈
-│   ├── WindowRecorder/              창 녹화와 영상 분석
-│   ├── Shared/                      창 목록, 밝기 계산, Raw Input
-│   └── PrivacyStorage/              별도 개인정보 관리 코드
-├── doc/
-│   ├── README.ko.md                  한국어 프로젝트 소개
-│   ├── USER_GUIDE.md                 실행과 사용 설명서
-│   ├── ARCHITECTURE.md               앱 구조와 분석 흐름
-│   ├── AUTO_FIT_OPTIONS.md          누적 자동맞춤 설계안
-│   ├── Calm_Filter_Specification.pdf  요구사항 명세서
-│   ├── calmfilter_architecture.svg    화면 보정 설계도
-│   └── guides/                      기능별 안내
-└── test-videos/                      루트에서 바로 열 수 있는 테스트 자료
-```
-
-실행 배치는 `ControlCenter`를 빌드하고 실행합니다. FOV 프로젝트도 프로젝트 참조를 통해 함께 빌드됩니다. 테스트 영상 버튼은 앱 출력 폴더에서 상위 폴더를 따라 올라가 루트의 `test-videos/`를 찾습니다. [실행 배치](../src/Run-ControlCenter.cmd) · [FOV 빌드 설정](../src/FovCorrection/FovCorrection.csproj) · [테스트 영상 열기](../src/ControlCenter/MainForm.cs#L384)
-
-## 창 선택과 실시간 보정
-
-```mermaid
-flowchart TB
-    subgraph windows ["Windows 데스크톱"]
-        target[대상 게임 또는 영상 창]
-        input[물리 마우스 입력]
-    end
-
-    subgraph process ["ControlCenter.exe 프로세스"]
-        host["MainForm · 창 선택과 보정 설정"]
-        color["CalmFilter · 화면 캡처와 색상 분석"]
-        overlay["OverlayForm · 색조와 불투명도 적용"]
-        raw["RawMouseInputListener · 상대 이동 수신"]
-        mouse["MouseSmootherEngine · 감도와 속도 상한 적용"]
-        recorder["WindowRecorder · 창 녹화와 입력 기록"]
-        fov["FovCorrection · 동적 시야 제한"]
-    end
-
-    host -->|대상 HWND와 화면 설정| color
-    host -->|대상 HWND와 마우스 설정| mouse
-    host -->|대상 HWND와 녹화 제어| recorder
-    host -->|대상 HWND와 FOV 설정| fov
-    target -->|PrintWindow 캡처| color
-    color -->|색조와 불투명도| overlay
-    overlay -->|대상 창 위에 표시| target
-    target -->|창 프레임| recorder
-    input -->|Raw Input| raw
-    raw -->|물리 이동량 dx, dy| mouse
-    raw -->|같은 물리 이동량| recorder
-    mouse -->|SendInput으로 상쇄 및 재출력| target
-    fov -->|FOV 보정 오버레이| target
-    classDef panel fill:#1b293f,stroke:#53708f,color:#dfebf9;
-    classDef accent fill:#4fe7c2,stroke:#4fe7c2,color:#101b2d;
-    class target,input,color,overlay,raw,mouse,recorder,fov panel;
-    class host accent;
-    style windows fill:#101b2d,stroke:#53708f,color:#dfebf9;
-    style process fill:#101b2d,stroke:#53708f,color:#dfebf9;
-    linkStyle default stroke:#53708f,stroke-width:2px;
-```
-
-- **화면 보정**은 약 300ms 간격으로 대상 창을 캡처합니다. 화면 중앙을 축소 샘플링해 밝기, 그림자·하이라이트 비율, 색상과 채도를 구합니다. `CalmFilter.MainForm`이 이 값과 사용자 설정으로 색조·불투명도를 정하면, `OverlayForm`이 대상 창을 따라다니며 표시값을 부드럽게 전환합니다. 마우스 클릭은 오버레이를 통과합니다. [장면 분석](../src/CalmFilter/ScreenColorAnalyzer.cs#L10) · [보정 선택](../src/CalmFilter/MainForm.cs#L200) · [오버레이](../src/CalmFilter/OverlayForm.cs#L40)
-- **마우스 보정**은 대상 창이 포그라운드일 때 감도와 속도 상한을 적용합니다. 감도 100%, 부드러움 0%에서는 상한을 넘는 이동만 상쇄하는 경로를 사용할 수 있습니다. 녹화기는 같은 Raw Input에서 물리 이동량을 받습니다. [마우스 보정 엔진](../src/MouseSmootherWindows/MouseSmootherEngine.cs#L141) · [Raw Input 연결](../src/ControlCenter/MainForm.cs#L119)
-- **FOV 보정**은 마우스 이동 속도와 이동 키를 읽어 대상 창의 가장자리에 비네트를 표시합니다. 캡처한 클라이언트 화면의 중앙을 확대하고 주변을 압축하며, 두 효과를 동시에 적용할 수 있습니다. [엔진](../src/FovCorrection/FovEngine.cs) · [시야각 보정 사용법](guides/FOV_CORRECTION.md)
-
-### 밝기와 색상 계산
-
-화면 보정과 영상 분석은 픽셀 밝기에 같은 **Rec. 601 휘도**를 사용합니다. 96px 너비로 축소한 뒤 가장자리 5%씩을 제외한 중앙 영역을 샘플링합니다. 밝기값을 정렬하고 가장 어두운 값과 밝은 값을 각각 5%씩 제외한 평균을 장면 밝기로 씁니다. 테두리나 일부 하이라이트가 전체 판정에 주는 영향을 줄이는 방식입니다. `RGB(120, 160, 200)`이면 밝기는 약 `152.6`입니다. [공통 밝기 함수](../src/Shared/BrightnessMetrics.cs) · [화면 샘플링](../src/CalmFilter/ScreenColorAnalyzer.cs#L10) · [영상 샘플링](../src/WindowRecorder/VideoAnalyzer.cs#L131)
-
-```text
-픽셀 밝기 Y = 0.299R + 0.587G + 0.114B
-색 차이 C = max(R,G,B) − min(R,G,B)
-픽셀 채도 = C / max(R,G,B)                 실수 나눗셈
-그림자 비율 = Y < 55인 픽셀 수 / 전체 수
-하이라이트 비율 = Y > 210인 픽셀 수 / 전체 수
-```
-
-실시간 보정은 `18 ≤ Y ≤ 238`이고 `C ≥ 12`인 픽셀의 평균 RGB와 평균 채도를 구합니다. `RGB(120, 160, 200)`의 채도는 `0.40`입니다. 각 채널을 8단계로 양자화한 뒤 가장 많이 나온 버킷의 RGB 평균을 대표색으로 쓰고, 그 버킷의 픽셀 비율을 신뢰도로 표시합니다. 영상 분석에서 자동맞춤에 전달하는 RGB는 영상 프레임을 축소한 뒤 계산한 채널별 평균입니다. [화면 색상 통계](../src/CalmFilter/ScreenColorAnalyzer.cs#L41) · [영상 채널 평균](../src/WindowRecorder/VideoAnalyzer.cs#L44)
-
-화면 보정은 약 300ms마다 계산한 장면 통계를 `이전 값 + 0.18 × (새 값 − 이전 값)`으로 평활화합니다. 자동 모드는 암부, 유채색 편향, 청색 편향, 밝은 화면 순으로 조건을 확인해 색조와 불투명도를 정합니다. 암부 보정에서 밝기 임곗값 `T`와 필터 강도 비율 `a`를 쓰면, `d = clamp((T − Y) / max(20,T), 0, 1)`이고 목표 불투명도는 `0.03 + a × (0.07 + 0.11d)`입니다. 오버레이는 창을 약 50ms마다 따라가고, 색조와 불투명도는 `1 − exp(−Δt / τ)`만큼 보간합니다. 시정수 `τ`는 각각 1.4초와 1.0초입니다. [필터 선택과 평활화](../src/CalmFilter/MainForm.cs#L200) · [오버레이 보간](../src/CalmFilter/OverlayForm.cs#L53)
-
-### 마우스 감도와 속도 제한
-
-1. `RawMouseInputListener`가 상대 이동 `dx`, `dy`를 받습니다. 녹화기는 이 원본 이벤트를 받고, 보정 엔진은 대상 창이 활성 상태일 때 이동을 처리합니다. 자체 재출력에는 태그를 붙여 입력으로 다시 처리되는 순환을 막습니다. [Raw Input](../src/Shared/RawMouseInputListener.cs#L57) · [입력 공유](../src/ControlCenter/MainForm.cs#L119)
-2. 감도 100%, 부드러움 0%에서 대기 이동이 거의 없으면 입력 간 경과 시간에 비례한 이동 상한을 구해 초과분만 상쇄합니다. 나머지 경우에는 `SendInput(-dx, -dy)`로 물리 이동을 상쇄하고, 성공하면 `(dx, dy) × (절대 감도 / 100)`을 대기 벡터에 더합니다. 감도가 75%면 40카운트가 30카운트 분량으로 대기합니다. [입력 상쇄와 대기열](../src/MouseSmootherWindows/MouseSmootherEngine.cs#L141)
-3. 초당 240회를 목표로 하는 출력 스레드는 속도 상한 `V`와 경과 시간 `Δt`로 이동 예산을 쌓습니다. 예산은 `min(V / 120, 이전 예산 + V × Δt)`입니다. 부드러움이 0이면 출력 속도는 즉시 `V`를 사용합니다. 그보다 크면 `τ = 0.02 + 0.18 × (부드러움 / 100)`초로 두고 지수 보간으로 `V`에 접근합니다. 각 출력은 대기 이동 길이와 예산 안에서 방향을 유지하며 정수 카운트로 전송됩니다. [출력 루프](../src/MouseSmootherWindows/MouseSmootherEngine.cs#L219) · [예산 보충](../src/MouseSmootherWindows/MouseSmootherEngine.cs#L327)
-
-대기 벡터를 `P`, 현재 이동 예산을 `B`, 출력 속도를 `v`라고 하면, 실제 한 번의 출력은 아래처럼 길이를 제한한 벡터입니다. `Δt`는 스레드가 지연됐을 때 한꺼번에 이동하지 않도록 최대 `1/60초`로 제한합니다. 출력에 성공한 만큼 벡터와 예산을 차감하고, 전송에 실패하면 값을 돌려놓습니다. [출력 벡터 계산과 실패 복구](../src/MouseSmootherWindows/MouseSmootherEngine.cs#L213)
-
-```text
-입력 누적        P ← P + (dx, dy) × (감도 / 100)
-속도 보간        v ← v + (V − v) × (1 − exp(−Δt / τ))
-출력 길이        L = min(|P|, B, max(1, v × Δt))     |P| ≥ 1이고 B ≥ 1일 때
-정수화 전 벡터   O = P × (L / |P|)
-```
-
-정수로 반올림한 벡터가 허용 길이를 넘으면 각 축을 0 방향으로 절삭합니다. 두 축이 모두 0인데 1카운트 이상 움직일 수 있다면, 남은 벡터에서 절댓값이 큰 축으로 1카운트를 보냅니다. 예를 들어 대기가 `(30,40)`이고 이번 허용 길이가 5이면, 출력 벡터는 `(3,4)`이고 남은 벡터는 `(27,36)`입니다.
+대상 창은 Win32로 열거합니다. 화면 보정은 대상 창의 밝기와 색상 지표를 읽고 오버레이에 반영합니다. 마우스는 Win32 Raw Input을 처리하고 구분 가능한 `SendInput` 이벤트로 보정량을 적용합니다. FOV는 Windows Graphics Capture로 프레임을 받아 Direct3D 11 픽셀 셰이더로 워프합니다. 하드웨어 경로가 실패하면 CPU에서 캡처하고 픽셀을 재샘플링합니다. [창 열거](../src/Shared/WindowCatalog.cs) · [마우스 엔진](../src/MouseSmootherWindows/MouseSmootherEngine.cs) · [FOV 엔진](../src/FovCorrection/FovEngine.cs)
 
 ## 녹화에서 자동맞춤까지
 
 ```mermaid
-flowchart TB
-    subgraph process ["ControlCenter.exe"]
-        record["WindowRecorder · 창 녹화"]
-        openVideo[데이터 탭 · 기존 영상 분석]
-        lookup{"유효한 분석 캐시가 있는가"}
-        analyze["VideoAnalyzer · 단일 디코딩과 위험도 분석"]
-        result["VideoAnalysis · 샘플, 구간, FOV"]
-        view["AnalysisForm · 그래프와 통계"]
-        fit["자동맞춤 · CorrectionSettings.FitTo"]
-        apply["MainForm · 화면과 마우스 설정 적용"]
-        record -->|녹화 완료| lookup
-        openVideo -->|영상 선택| lookup
-        lookup -->|있음 · 저장된 결과 읽기| result
-        lookup -->|없음 · 영상과 입력 기록 분석| analyze
-        analyze --> result
-        result --> view
-        fit --> apply
-    end
-
-    fov["Python 프로세스 · 영상 FOV 분류"]
-    analyze -->|샘플 프레임을 메모리로 전달| fov
-    fov -->|각도·레이블·신뢰도| result
-
-    subgraph disk ["로컬 디스크"]
-        recording[MP4와 입력 기록 JSON]
-        cache["캐시 · 결과 파일 이름과 경로"]
-        report["결과 폴더 · 분석 JSON"]
-        settings["보정 설정 settings/current.json"]
-    end
-
-    record -->|녹화 파일과 입력 기록 저장| recording
-    recording --> openVideo
-    cache -->|파일 정보와 분석 버전 확인| lookup
-    analyze -->|분석 결과 자동 저장| report
-    analyze -->|결과 파일 참조 등록| cache
-    result -->|사용자가 결과 저장| report
-    report -->|데이터 탭에서 열기| view
-    report -->|자동맞춤 목록에서 선택| fit
-    apply <-->|사용자가 설정 저장 또는 불러오기| settings
-    classDef panel fill:#1b293f,stroke:#53708f,color:#dfebf9;
-    classDef accent fill:#4fe7c2,stroke:#4fe7c2,color:#101b2d;
-    class record,openVideo,lookup,analyze,result,view,apply,recording,cache,report,settings panel;
-    class fit accent;
-    style process fill:#101b2d,stroke:#53708f,color:#dfebf9;
-    style disk fill:#101b2d,stroke:#53708f,color:#dfebf9;
-    linkStyle default stroke:#53708f,stroke-width:2px;
-```
-
-1. **녹화**는 ScreenRecorderLib로 대상 창을 H.264 MP4에 기록합니다. 같은 시간축에 마우스 입력 시각(`.inputs.json`)과 방향 없는 속력(`.mouse-speed.json`)을 저장합니다. 녹화가 끝나면 저장한 영상을 분석하는 흐름으로 이어집니다. [녹화 시작](../src/WindowRecorder/MainForm.cs#L169) · [녹화 완료](../src/WindowRecorder/MainForm.cs#L269) · [입력 파일 형식](../src/WindowRecorder/RecordingSidecars.cs#L17)
-2. **캐시 확인**은 영상의 전체 경로와 분석 버전, 원본 및 입력 JSON 두 개의 크기와 수정·생성 시각을 기준으로 이미 저장한 결과를 찾습니다. 캐시에는 변경 확인용 키와 결과 파일 이름·경로가 들어갑니다. 같은 입력의 결과 파일이 발견되면 그 파일로 결과창을 표시합니다. 캐시는 최근 저장된 항목 100개를 보관하고 오래된 참조부터 정리합니다. 분석 결과 파일은 결과 폴더에서 계속 열 수 있습니다. [분석 캐시](../src/WindowRecorder/VideoAnalysisCache.cs)
-3. **영상 분석**은 OpenCV로 원본을 한 번 디코딩합니다. 같은 루프에서 FOV용 회색조 프레임을 골라 Python에 전달합니다. 영상에서 초당 약 10회 특징점의 이동을 추적해 화면 이동·회전·흔들림을 추정하고 밝기 변화를 더합니다. 연속된 유사 프레임, 입력부터 화면이 반응할 때까지 걸린 시간, 최근의 반복 움직임도 위험도에 반영합니다. 완료한 `VideoAnalysis`는 결과창에 표시하고 결과 폴더에 자동 저장합니다. [프레임 분석](../src/WindowRecorder/VideoAnalyzer.cs) · [결과 모델](../src/WindowRecorder/VideoAnalysis.cs)
-4. **결과 열기**는 저장한 분석 JSON을 `VideoAnalysis`로 읽어 새로 분석했을 때와 같은 `AnalysisForm`을 복원합니다. 분석 JSON은 샘플과 위험도 구간을 담으며 원본 영상은 파일 경로로 참조합니다. JSON만으로 그래프를 복원할 수 있고, 영상 재생에는 원본 파일이 필요합니다. [결과 JSON](../src/WindowRecorder/VideoAnalysisFile.cs#L21) · [결과창](../src/WindowRecorder/MainForm.cs)
-
-### 녹화 입력에서 속도를 얻는 방식
-
-입력 기록은 녹화 시작에 맞춰 `Stopwatch`를 시작하며, 일시정지 시간은 제외합니다. 대상 창이 활성화된 동안 마우스의 상대 이동을 40ms 구간에 모읍니다. 속도는 개별 이동의 길이 `sqrt(dx² + dy²)`를 합산한 뒤 `0.04초`로 나눕니다. 왼쪽으로 10, 오른쪽으로 10 움직이면 이동 거리 합계는 20입니다. Raw Input 기록은 `counts/s`, 커서 좌표 차이를 사용하는 경우에는 `px/s`입니다. 마우스 클릭·이동 시각은 화면 반응 지연 추정에 사용합니다. 녹화기는 키보드를 감시하거나 입력 방향을 기록하지 않습니다. [녹화와 입력 타이머](../src/WindowRecorder/MainForm.cs#L214) · [입력 샘플 집계](../src/WindowRecorder/InputEventMonitor.cs#L123)
-
-### 영상의 이동·회전·흔들림 계산
-
-영상의 원본 FPS에 따라 `step = max(1, round(FPS / 10))`마다 프레임을 분석합니다. 샘플 간격은 `Δt = step / FPS`입니다. 분석용 프레임은 너비 최대 480px로 축소합니다. 이전 프레임에서 최대 250개 특징점을 찾고 Lucas–Kanade Optical Flow로 다음 프레임의 좌표를 추적합니다. 추적이 실패하거나 한 축에서 화면 크기의 30%를 넘게 움직인 점을 제외한 후 RANSAC으로 점들의 공통 이동과 회전을 추정합니다. 변환 계산에 실패하면 살아남은 점들의 축별 이동 중앙값을 씁니다. [프레임 샘플링](../src/WindowRecorder/VideoAnalyzer.cs#L19) · [특징점과 변환](../src/WindowRecorder/VideoAnalyzer.cs#L150)
-
-여기서 `(dx,dy)`는 분석 프레임 사이의 화면 이동량, `(이전 dx,이전 dy)`는 직전 프레임 쌍의 이동량, `D`는 분석 화면의 대각선 길이입니다. 회전각은 변환 행렬의 `atan2(m10, m00)`을 도 단위로 바꿉니다. 흔들림은 화면 이동 벡터의 **변화량**으로 측정합니다. 같은 속도로 화면이 이동하면 이동 점수는 발생하지만, 방향이나 크기가 갑자기 바뀔 때 흔들림 점수가 커집니다. [샘플별 지표](../src/WindowRecorder/VideoAnalyzer.cs#L60)
-
-| 지표 | 계산식 | 기본 점수 가중치 |
-| --- | --- | --- |
-| 이동 `m` | `100 × sqrt(dx² + dy²) / (D × Δt)` | 36%, `clamp(m / 25, 0, 1)` |
-| 회전 `r` | `abs(회전각) / Δt` | 32%, `clamp(r / 55, 0, 1)` |
-| 흔들림 `s` | `100 × sqrt((dx − 이전 dx)² + (dy − 이전 dy)²) / (D × Δt²)` | 22%, `clamp(s / 80, 0, 1)` |
-| 밝기 변화 `b` | `abs(현재 밝기 − 이전 밝기) / Δt` | 10%, `clamp(b / 55, 0, 1)` |
-
-각 정규화 값에 가중치를 곱해 더한 뒤 100을 곱하면 기본 위험도입니다. 화면이 정지했는지 판정할 때는 두 그레이스케일 프레임의 픽셀별 절댓값 차이 평균도 사용합니다. [기본 위험도](../src/WindowRecorder/VideoAnalyzer.cs#L73)
-
-### 입력 지연·화면 멈춤·반복 움직임 반영
-
-| 보정 | 코드가 보는 신호 | 위험도에 반영하는 방식 |
-| --- | --- | --- |
-| 화면 멈춤 | 화면 차이 `< 0.45`, 이동 `< 0.35`, 회전 `< 0.5`가 180ms 이상 연속되고 앞이나 뒤에 움직임이 있음 | 구간의 각 샘플에 `35 × clamp((멈춤 ms − 150) / 500, 0, 1)` 가산 |
-| 입력 지연 | 입력 후 0.8초 이내에 처음으로 이동 `≥ 3`, 회전 `≥ 4`, 흔들림 `≥ 8` 중 하나에 도달한 샘플 | `30 × clamp((지연 ms − 50) / 200, 0, 1)` 가산. 입력과 화면 변화의 시점으로 추정한 값 |
-| 반복 움직임 | 최근 2초의 움직임 활성 비율과 28점 이상의 국소 피크 개수 | 반복 점수 `clamp(18 × (피크 수 − 1) + 55 × 활성 비율, 0, 100)`. 최종 위험도는 현재 점수, 시간 감쇠 피크의 88%, 구간 평균에 반복 점수의 38%를 더한 값 중 최댓값 |
-
-최종 점수는 0–100으로 제한합니다. 55점 이상이 0.35초 이상 이어지는 구간을 위험 구간으로 기록합니다. 입력 기록이 없는 일반 영상도 같은 화면 분석을 거치며, 입력 기록에서 계산하는 값은 자료가 있을 때 반영합니다. 결과창은 샘플을 시간축에 그립니다. 좁은 그래프에 샘플이 많을 때는 픽셀 구간별 최솟값·최댓값을 살려 짧은 봉우리가 보이게 합니다. [지연과 반복 보정](../src/WindowRecorder/VideoAnalyzer.cs#L215) · [위험 구간](../src/WindowRecorder/VideoAnalyzer.cs#L190) · [결과창](../src/WindowRecorder/AnalysisForm.cs)
-
-### 캐시가 재분석 여부를 결정하는 방식
-
-캐시 파일명은 **영상의 전체 경로를 SHA-256으로 해시한 값**입니다. 같은 경로의 영상이 교체됐는지는 별도의 `cacheKey`로 구분합니다. 키에는 분석 버전, 경로 해시, 원본 영상과 입력 파일의 크기·수정 시각·생성 시각이 들어갑니다. 키 확인은 파일 메타데이터를 사용하므로 영상을 여는 단계에서 전체 영상 바이트를 해시할 필요가 없습니다. [캐시 키 계산](../src/WindowRecorder/VideoAnalysisCache.cs#L38)
-
-```mermaid
 flowchart LR
-    media[영상 선택] --> key[경로와 파일 상태로 키 계산]
-    key --> json{같은 키의 결과 JSON이 열리는가}
-    json -->|예| reuse[결과창 복원]
-    json -->|아니요| analyze[원본 영상 분석]
-    analyze --> report[결과 폴더에 JSON 저장]
-    report --> cache[캐시에 파일명과 경로 기록]
-    cache --> reuse
-    classDef panel fill:#1b293f,stroke:#53708f,color:#dfebf9;
-    classDef accent fill:#4fe7c2,stroke:#4fe7c2,color:#101b2d;
-    class media,key,json,analyze,report,cache panel;
-    class reuse accent;
-    linkStyle default stroke:#53708f,stroke-width:2px;
+    Source["대상 창 또는 기존 MP4"] --> Video["영상 디코딩"]
+    Sidecars["입력·마우스 JSON"] --> Risk["위험도 계산"]
+    Video --> Risk
+    Video --> Fov["로컬 수평 FOV 추정"]
+    Risk --> Report["분석 JSON"]
+    Fov --> Report
+    Report --> Fit["자동맞춤"]
+    Fit --> Settings["보정 설정"]
 ```
 
-참조가 삭제돼도 같은 키로 만든 결과 파일이 남아 있으면 경로를 다시 계산해 재사용하고, 참조를 복구합니다. 결과 파일을 열 수 없거나 영상·입력 기록이 달라 해당 키의 결과가 없으면 다시 분석합니다. 결과를 통째로 담던 구버전 캐시는 영상이 다시 열릴 때 결과 파일과 참조로 전환됩니다. 100개 제한은 `cache` 폴더의 참조에 적용하며 저장 시각이 오래된 것부터 정리합니다. `reports`의 JSON은 이 정리 대상에서 제외됩니다. [조회와 구버전 전환](../src/WindowRecorder/VideoAnalysisCache.cs#L69) · [저장과 보존](../src/WindowRecorder/VideoAnalysisCache.cs#L101)
+- **녹화**는 ScreenRecorderLib로 MP4를 만들고 입력 시간과 마우스 속도 표본을 보조 JSON에 저장합니다.
+- **위험도 분석**은 OpenCvSharp로 프레임을 읽고 밝기·색상·움직임·흔들림 등을 계산합니다. 입력 데이터가 있으면 시간축에 맞춰 연결합니다.
+- **FOV 추정**은 디코딩 중 건네받은 프레임을 Python 프로세스에서 처리합니다. 기본 모델은 카메라 회전을 기하학적으로 맞추며, GP 파일을 지정한 경우 잔차 보정을 시도합니다.
+- **캐시**는 영상·보조 파일·분석 버전과 Python/설정/GP 모델 파일 정보를 사용합니다. 유효한 기존 보고서를 찾으면 재사용합니다.
+- **자동맞춤**은 같은 분석을 중복 집계하지 않고 보고서 통계를 사용해 현재 보정값을 조정합니다. 유효한 FOV가 있는 경우에만 FOV 조정에 반영합니다.
 
-### 자동맞춤이 바꾸는 값
+[영상 분석](../src/WindowRecorder/VideoAnalyzer.cs) · [Python 연결](../src/WindowRecorder/FovClassifierPlugin.cs) · [캐시](../src/WindowRecorder/VideoAnalysisCache.cs) · [자동맞춤 계산](../src/ControlCenter/CorrectionAutoFit.cs)
 
-각 고유 보고서에서 정규화된 지표를 먼저 계산합니다. 영상 길이와 상관없이 각 보고서의 결과를 한 번씩 반영합니다. 시계열 평균과 분산은 분석 결과의 통계를 표시할 때 사용합니다. [자동맞춤 계산](../src/ControlCenter/CorrectionAutoFit.cs)
+## 데모와 네트워크 경로
 
-| 설정 | 적용 규칙 |
-| --- | --- |
-| 밝기 임곗값 | 0–1로 정규화한 밝기의 중앙값과 30백분위에 어두운 장면 보정량을 더한 뒤 40–200으로 제한 |
-| 필터 감도 | 밝기 10–90백분위 범위, 암부, 눈부심, 위험도에 따라 조정하고 15–85%로 제한 |
-| 색상 모드 | 영상별 RGB 채널 비중의 중앙값으로 색상 편향 판정 |
-| 마우스 절대 감도 | 움직이는 샘플의 60백분위를 기준 속도 1,000/초와 비교하고 제곱근으로 스케일을 완화. 빠른 움직임 구간의 위험도가 높으면 감도를 더 낮추며 최종 범위는 65–150% |
-| 마우스 최대 속도 | 움직이는 샘플이 5개 이상일 때 95백분위를 기본으로 사용. 대표 속도의 4배를 상한으로 두고 절대 감도와 위험도 여유량을 반영. 추천 상한값을 900 counts/s 이상으로 유지 |
-| 중앙 확대 | 신뢰할 만한 로컬 가로 FOV 추정값을 신뢰도로 가중. 80°까지 0%를 사용하고 120°까지 확대를 늘리되 최대 65%로 제한 |
-
-영상별 분석 정보가 부족한 보정은 현재 값을 사용합니다. 같은 결과가 여러 경로에 있으면 신뢰할 만한 FOV 추정값을 담은 사본을 우선합니다. 자동맞춤은 FOV 설정의 확대 강도만 계산하며 보정 스위치는 사용자가 선택합니다. **HEX 가져오기·내보내기**와 설정 JSON은 확대 강도를 공유할 수 있고, 이 필드가 없는 이전 설정을 읽으면 현재 확대 강도를 사용합니다. [파일 목록과 적용](../src/ControlCenter/MainForm.Settings.cs) · [설정 형식](../src/ControlCenter/CorrectionSettings.cs)
-
-## 부가 기능과 별도 코드
-
-| 구성 요소 | 동작과 데이터 범위 |
-| --- | --- |
-| 통합 UI와 개발자 그래프 | 대상 창 상태, 보정 ON/OFF, 녹화 상태를 통합 화면에 표시합니다. 개발자 그래프는 250ms 간격의 보정 상태와 변화를 메모리에 최대 30분 보관하고, 그래프는 최근 5분을 표시합니다. [개발자 그래프 연결](../src/ControlCenter/MainForm.Developer.cs) · [메모리 기록](../src/ControlCenter/DeveloperTelemetry.cs) |
-| `PrivacyStorage` | 현재 Windows 앱 빌드와 분리된 개인정보 관리 코드입니다. 사용될 경우 `%LOCALAPPDATA%\MotionSicknessDetector` 아래 `index.json`, `recordings\<id>.<확장자>`, `mouse\<프로필>\<세션>.csv`를 사용합니다. 프로필별 동의·보존 기간과 만료 파일 정리를 관리합니다. [연결 상태](guides/PRIVACY_STORAGE.md) · [저장소](../src/PrivacyStorage/LocalDataStore.cs) · [보존 관리](../src/PrivacyStorage/PrivacyManager.cs) |
+**데이터 → 테스트 프로그램 열기**는 앱의 데모 실행 모드에서 105° 테스트 영상을 별도 창으로 재생합니다. **Plus**는 OpenAI API에 메시지와 보정 설정을 보내고, 제안 명령을 사용자 확인 후 허용된 범위에서 실행합니다. [데모 실행점](../src/ControlCenter/Program.cs) · [Plus 요청](../src/ControlCenter/OpenAiAssistant.cs) · [데이터 위치](guides/PRIVACY_STORAGE.md)

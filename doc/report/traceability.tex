@@ -1,0 +1,25 @@
+\begin{table*}[t]
+\centering\small
+\caption{Requirements Verification and Scope Changes}
+\label{tab:traceability}
+\begin{tabularx}{\textwidth}{@{}p{.15\textwidth}p{.15\textwidth}X@{}}
+\toprule
+Requirement & Status & Evidence or scope change \\
+\midrule
+FR-01--04 & Implemented with changes & Target listing, target capture and click-through display corrections are present. The quick-filter wheel and host controls replace the proposed global hotkey. Known-game suggestions are outside the demonstrated workflow. UC-1, UC-6. \\
+FR-05--08 & Implemented with changes & Raw Input, adjustable speed, sensitivity and smoothing. Tagged OS-level compensation replaces interception and fixed fractional replay. Sample rate and worst-case delay targets remain unverified. UC-1. \\
+FR-09--11, 13 & Implemented with changes & Movement-key triggers, reference ring, dynamic vignette and luma-based correction. Movement keys act as live triggers. A configurable darkness threshold and overlay tint are used. UC-1. \\
+FR-12, 14--17 & Deferred & Peripheral blur, in-game setting advice, scored sensitivity trials, profiles and trial-specific safety workflow are outside the delivered scope. The emergency curtain is available independently. \\
+FR-18--20 & Implemented with changes & Live settings and toggles, JSON and HEX interchange and session history. Named per-game profile management was narrowed to settings import/export. UC-1, UC-3, UC-7. \\
+FR-21--23 & Partial & FR-21 and FR-23 are available through recording with sidecars and offline analysis. The original FR-22 discomfort marker and rating workflow is deferred. UC-2. \\
+FR-24--26 & Implemented with changes & Relative heuristic, timeline and report-based Auto-fit. The original learned sickness predictor, user-rating personalization and planned thumbnail workflow are outside the demonstrated scope. UC-2, UC-3. \\
+FR-27--28 & Partial & The host saves artifacts locally. PrivacyStorage files exist separately. Integrated consent management and automatic retention are deferred. UC-2, UC-7. \\
+FR-29--31 & Partial & Repository guides and a Windows application are available. An integrated first-run tutorial, macOS parity and a cross-platform permission wizard are deferred. \\
+FR-32--34 & Present in source & Local CLI, settings history, curtain, bidirectional warp, geometric HFOV and optional AI chat. Classifier tests rerun for this revision. AI service and speech path await end-to-end verification. UC-1, UC-4, UC-5, UC-8. \\
+NFR-01--03 & Unverified & The source uses GPU rendering when available and budgeted pointer correction. Historical CPU stage timings do not verify game FPS, CPU load or end-to-end responsiveness. A hard smoothing-delay bound has not been demonstrated. \\
+NFR-04--05 & Scoped & Local core processing. User-initiated chat sends text and settings context externally. Visible-region recording is opt-in. Capture, overlays and pointer compensation operate via OS APIs. \\
+NFR-06--07 & Partial & Korean controls and an English curtain message are visible in the implementation. Usability timing and systematic failure or soak tests have not been verified. \\
+NFR-08--09 & Scoped & Windows x64 host with separate capture, input and correction projects. Cross-platform parity and broad game compatibility are outside the verified scope. \\
+\bottomrule
+\end{tabularx}
+\end{table*}

@@ -1,71 +1,43 @@
-# ■ MOTION SICKNESS
+# 3D Viewer
 
-**English** · [한국어](doc/README.ko.md)
+**Windows Control Center for game-window corrections and motion analysis.**
 
-**3D Viewer · Windows Control Center**
+[한국어](doc/README.ko.md) · [User guide](doc/USER_GUIDE.md) · [Architecture](doc/ARCHITECTURE.md)
 
-Adjust a game window's brightness, color, and mouse response. Analyze recorded or imported video to estimate 3D motion sickness risk, then use saved reports to tune your settings.
+![3D Viewer walkthrough showing the demo window, recording controls, and applying an analysis report](doc/media/quick-start.gif)
 
-[Run](#run) · [Corrections](#corrections) · [Recording](#recording) · [Auto-fit](#auto-fit) · [Data](#data) · [Documentation](#documentation)
+[See color, mouse, and FOV corrections side by side](doc/USER_GUIDE.md#실제-플레이에서-보정-전후-비교)
 
-```mermaid
-flowchart LR
-    capture["Record or open video"] --> analysis["Local analysis"]
-    analysis --> report["JSON report"]
-    report --> fit["Auto-fit"]
-    classDef panel fill:#1b293f,stroke:#53708f,color:#dfebf9;
-    classDef accent fill:#4fe7c2,stroke:#4fe7c2,color:#101b2d;
-    class capture,analysis,report panel;
-    class fit accent;
-    linkStyle default stroke:#53708f,stroke-width:2px;
-```
+## Run on Windows
 
-## Run
-
-On **Windows** with the **.NET 8 x64 SDK**, open `src/Run-ControlCenter.cmd`. The script builds and starts Control Center. The first build restores NuGet packages.
+Install the **.NET 8 x64 SDK**, then launch Control Center from the repository root. The first build restores NuGet packages.
 
 ```powershell
 .\src\Run-ControlCenter.cmd
 ```
 
-## Corrections
+For **horizontal FOV estimation from video**, install the local classifier dependencies with 64-bit Python 3.10 or newer. Restart Control Center after installation. [Classifier setup](src/fov-classifier/README.md)
 
-Select a **Target Window (대상 창)** and use **Enable All (전체 켜기)** to turn on corrections. Open the **Corrections (통합보정)** tab to adjust each setting individually.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\src\fov-classifier\Install-FovClassifier.ps1
+```
 
-| Correction | Adjustable settings |
+## Try it without a game
+
+1. Open **Data (데이터) → Open test program (테스트 프로그램 열기)**.
+2. Select **FOV Demo - 105°** as the target, then open **Recording (녹화)** and start recording. Let the pattern turn for about 20 seconds, then stop.
+3. When analysis finishes, open **Auto-fit (자동맞춤)**, select the report, and apply it. Inspect the updated values under **Corrections (통합보정)**.
+
+## Find the right control
+
+| Tab | What it does |
 | --- | --- |
-| Display | Brightness correction strength, brightness threshold, color mode, center marker |
-| Mouse | Absolute speed limit, absolute sensitivity, smoothing |
-| FOV | Center enlargement with edge compression, sharpness, and dynamic vignette |
+| **Corrections** | Tune display, mouse, and FOV effects for the selected window. |
+| **Recording** | Capture the target as MP4 and analyze it after recording. |
+| **Auto-fit** | Apply analysis reports and import or export correction settings as HEX. |
+| **Data** | Analyze an existing video, manage JSON files, or start the 105° demo. |
+| **Plus** | Ask about settings or review a proposed change before applying it. Requires an OpenAI API key. |
 
-## Recording
+Recording and analysis run locally. Using **Plus** sends the conversation and current correction settings to OpenAI. [Data and privacy](doc/guides/PRIVACY_STORAGE.md)
 
-Use the **Recording (녹화)** tab to capture the selected window as an MP4. When you stop recording, the app analyzes motion, rotation, shake, and brightness changes and displays a risk timeline. It saves input timestamps and mouse speed samples as JSON next to the video.
-
-## Auto-fit
-
-In **Auto-fit (자동맞춤)**, use **Add Analysis JSON Files (분석 JSON 여러 개 추가)** to combine reports. The app counts each unique result once, even when copies have different filenames. It tunes brightness, color, mouse settings, and center enlargement when the report contains a reliable FOV estimate. Share your current settings as a hex string.
-
-## Data
-
-Use **Analyze Existing Video (기존 영상 분석)** in the **Data (데이터)** tab to analyze a video and save a JSON report. The app reuses the report when the video and input logs at the same path still match and the analysis version is the same. You can also open and save analysis reports and correction settings from this tab.
-
-| File | Location |
-| --- | --- |
-| Recording MP4, `.inputs.json`, `.mouse-speed.json` | Folder selected when recording |
-| Automatically saved analysis reports | `%LOCALAPPDATA%\MotionSicknessDetector\analysis\reports` |
-| Current correction settings | `%LOCALAPPDATA%\MotionSicknessDetector\settings\current.json` |
-
-## Documentation
-
-| Topic | Guide |
-| --- | --- |
-| Getting started | [Korean README](doc/README.ko.md) · [User guide](doc/USER_GUIDE.md) |
-| Control Center | [Integrated UI and modules](doc/guides/CONTROL_CENTER.md) |
-| Corrections | [Display](doc/guides/CALM_FILTER.md) · [Mouse](doc/guides/MOUSE_SMOOTHER.md) · [FOV](doc/guides/FOV_CORRECTION.md) |
-| Recording and data | [Window Recorder](doc/guides/WINDOW_RECORDER.md) · [Privacy Storage](doc/guides/PRIVACY_STORAGE.md) |
-| Design | [Architecture](doc/ARCHITECTURE.md) · [Auto-fit options](doc/AUTO_FIT_OPTIONS.md) · [Calm Filter diagram](doc/calmfilter_architecture.svg) |
-| FOV development | [Handoff](doc/FOV_HANDOFF.md) · [Experiment report](doc/FOV_EXPERIMENT_REPORT.md) |
-| Requirements | [Calm Filter specification (PDF)](doc/Calm_Filter_Specification.pdf) |
-
-The runnable projects are in [`src/`](src/), and the sample recordings are in [`test-videos/`](test-videos/).
+[Documentation index](doc/README.md) · [CSE406 report](doc/report/Calm_Filter_CSE406.pdf)

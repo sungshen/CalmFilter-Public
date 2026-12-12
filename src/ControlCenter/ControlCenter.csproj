@@ -13,8 +13,13 @@
     <RootNamespace>ControlCenter</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="FovDemo105.mp4" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Compile Include="..\Shared\ControlCenterCommandHelp.cs" Link="ControlCenterCommandHelp.cs" />
+    <Compile Include="..\Shared\ControlCenterCommandProtocol.cs" Link="ControlCenterCommandProtocol.cs" />
     <Compile Include="..\Shared\WindowChoice.cs" Link="Shared\WindowChoice.cs" />
     <Compile Include="..\Shared\WindowChoiceList.cs" Link="Shared\WindowChoiceList.cs" />
+    <Compile Include="..\Shared\WindowCatalog.cs" Link="Shared\WindowCatalog.cs" />
+    <PackageReference Include="System.Speech" Version="8.0.0" />
     <ProjectReference Include="..\WindowRecorder\WindowRecorder.csproj" />
     <ProjectReference Include="..\FovCorrection\FovCorrection.csproj" />
     <ProjectReference Include="..\CalmFilter\CalmFilter.csproj" />

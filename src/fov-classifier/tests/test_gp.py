@@ -2,6 +2,7 @@ import io
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -10,9 +11,10 @@ import numpy as np
 
 from fov import load_settings
 from fov.classify import Classification, FEATURE_NAMES
-from fov.gp import fit, load
-from fov.gp_workflow import MODEL_VERSION, Observation, correct, evaluate
+from fov.gp import HORIZONTAL_WARP_CALIBRATION, fit, load
+from fov.gp_workflow import MODEL_VERSION, Observation, correct, evaluate, train
 from fov.plugin import main as plugin_main
+from fov.rotation import WarpEvidence
 
 
 def features(angle):
@@ -58,6 +60,61 @@ class GpTests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue()), {
             "status": "ok", "label": "보통", "score": 92., "confidence": .83,
             "modelVersion": MODEL_VERSION, "uncertaintyDegrees": 2.,
+        })
+
+    def test_selective_model_requires_warp_evidence_and_independent_agreement(self):
+        class Predictor:
+            calibration = HORIZONTAL_WARP_CALIBRATION
+            result = (5., 1.)
+
+            def predict(self, _):
+                return self.result
+
+        model = Predictor()
+        baseline = Classification("보통", 87., .8, features(87))
+        settings = load_settings(None)
+        matched = replace(baseline, warp_evidence=WarpEvidence(.3, -.1, 4.))
+        result, uncertainty = correct(matched, model, settings)
+        self.assertEqual((result.degrees, uncertainty, result.confidence), (92., 1., .8))
+        for evidence in (None, WarpEvidence(.02, -.1, 4.), WarpEvidence(.15, .13, 4.),
+                         WarpEvidence(.3, .4, 4.), WarpEvidence(.3, -.1, -4.)):
+            with self.subTest(evidence=evidence):
+                candidate = replace(baseline, warp_evidence=evidence)
+                self.assertEqual(correct(candidate, model, settings), (candidate, None))
+        for prediction in ((5., 3.), (-5., 1.), (12., 1.)):
+            with self.subTest(prediction=prediction):
+                model.result = prediction
+                self.assertEqual(correct(matched, model, settings), (matched, None))
+
+    def test_warp_training_excludes_other_conditions_and_persists_gate(self):
+        baseline = Classification("보통", 87., .8, features(87))
+        rows = [
+            Observation(game, 92., baseline, condition="cubic_warp")
+            for game in ("A", "B")
+        ]
+        rows.append(Observation("A", 87., baseline, condition="wobble"))
+        model = train(rows, horizontal_warp=True)
+        np.testing.assert_array_equal(model.residuals, [5., 5.])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "gp.npz"
+            model.save(path)
+            self.assertEqual(load(path).calibration, HORIZONTAL_WARP_CALIBRATION)
+        with self.assertRaisesRegex(ValueError, "systematic underestimation"):
+            train([replace(row, expected=87.) for row in rows], horizontal_warp=True)
+
+    def test_plugin_probes_warp_before_using_selective_model(self):
+        baseline = Classification("보통", 87., .8, features(87))
+        output = io.StringIO()
+        with (patch("fov.gp.load") as load_model,
+              patch("fov.plugin._analyze_result", return_value=baseline) as analyze,
+              redirect_stdout(output)):
+            load_model.return_value.calibration = HORIZONTAL_WARP_CALIBRATION
+            self.assertEqual(plugin_main(["clip.mp4", "--gp-model", "warp.npz"]), 0)
+        analyze.assert_called_once_with("clip.mp4", config=None, probe_warp=True)
+        load_model.return_value.predict.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue()), {
+            "status": "ok", "label": "보통", "score": 87., "confidence": .8,
+            "modelVersion": "shared-rotation-v1",
         })
 
     def test_evaluation_excludes_held_out_game_and_tracks_movement(self):
